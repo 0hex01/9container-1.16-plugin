@@ -1,0 +1,28 @@
+#!/bin/sh
+# 9container-shell — installed as $SHELL for `9container --window` windows.
+# Every pane spawned in that window becomes a container shell; the pane is
+# broker-registered like any other, so 9* commands work inside.
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
+image=${T9C_IMAGE:?9container-shell: T9C_IMAGE unset}
+engine=${T9C_ENGINE:-docker}
+workdir=${T9C_WORKDIR-}
+
+set -- "$engine" run -it --rm --name "t9c-$$-$RANDOM" \
+    --hostname "t9-${image##*/}" -e "TERM=${TERM:-xterm-256color}"
+
+if [ -S "${TERMINAL9_PANE_SOCKET-}" ]; then
+    set -- "$@" -v "$TERMINAL9_PANE_SOCKET:/run/terminal9/pane.sock" \
+        -e "TERMINAL9_PANE_SOCKET=/run/terminal9/pane.sock"
+    if [ -f "$dir/9cmd" ]; then
+        for name in 9private 9clear 9sandbox 9vm 9vm-gui 9vmopen 9vmdelete \
+                    9vmpause 9pause vmpause 9vm-pause 9netns 9sandbox-net \
+                    9save 9open 9delete; do
+            set -- "$@" -v "$dir/9cmd:/usr/local/bin/$name:ro"
+        done
+    fi
+    [ -S /run/net ] && set -- "$@" -v /run/net:/run/net
+fi
+[ -n "$workdir" ] && set -- "$@" -v "$workdir:/work" -w /work
+set -- "$@" "$image" /bin/sh -c 'exec bash -l 2>/dev/null || exec sh'
+
+exec "$@"

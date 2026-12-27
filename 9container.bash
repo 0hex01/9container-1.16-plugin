@@ -1,0 +1,206 @@
+# terminal9-reload-on-install
+# Terminal9 9container 1.0 — distro container panes via podman/docker.
+_9container_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || return 1
+
+# short-name=registry/image:tag — every genuinely independent distro lineage
+# with a published base image, plus the two practical derivatives.
+_9container_images=(
+    "alpine=docker.io/library/alpine"
+    "debian=docker.io/library/debian:trixie"
+    "ubuntu=docker.io/library/ubuntu:24.04"
+    "archlinux=docker.io/library/archlinux"
+    "void=docker.io/voidlinux/voidlinux"
+    "void-musl=docker.io/voidlinux/voidlinux-musl"
+    "gentoo=docker.io/gentoo/stage3"
+    "nixos=docker.io/nixos/nix"
+    "clearlinux=docker.io/library/clearlinux"
+    "fedora=docker.io/library/fedora"
+    "opensuse=docker.io/opensuse/leap"
+    "tumbleweed=docker.io/opensuse/tumbleweed"
+    "mageia=docker.io/library/mageia"
+    "openmandriva=docker.io/openmandriva/cooker"
+    "photon=docker.io/library/photon"
+    "chimera=docker.io/chimeralinux/chimera"
+    "ubi9=registry.access.redhat.com/ubi9/ubi"
+    "wolfi=cgr.dev/chainguard/wolfi-base"
+    "slackware=docker.io/aclemons/slackware"   # community image (Slackware ARM maintainer)
+)
+
+# Commands mounted inside each container — the static 9cmd binary is bound
+# at each of these names so the usual pane commands reach the host pane.
+_9container_commands=(9private 9clear 9sandbox 9vm 9vm-gui 9vmopen 9vmdelete
+    9vmpause 9pause vmpause 9vm-pause 9netns 9sandbox-net 9save 9open 9delete)
+
+_9container_engine() {
+    if [[ -n ${T9C_ENGINE-} ]]; then
+        command -v -- "$T9C_ENGINE" 2>/dev/null && return
+    fi
+    command -v podman 2>/dev/null || command -v docker 2>/dev/null
+}
+
+# Resolve a short name to a fully-qualified image; pass through anything
+# that already looks like registry/name or name:tag.
+_9container_resolve() {
+    local arg=$1 entry
+    for entry in "${_9container_images[@]}"; do
+        [[ ${entry%%=*} == "$arg" ]] && { printf '%s' "${entry#*=}"; return 0; }
+    done
+    case $arg in
+        */*|*:*) printf '%s' "$arg" ;;        # already qualified or tagged
+        *)      printf 'docker.io/library/%s' "$arg" ;;
+    esac
+}
+
+# Assemble the run argv into _9container_run[]: $1=image $2=workdir-or-empty
+_9container_run_args() {
+    local engine image=$1 workdir=$2 cmd name
+    engine=$(_9container_engine) || {
+        printf '9container: podman or docker is required (apt install podman).\n' >&2
+        return 1
+    }
+    _9container_run=("$engine" run -it --rm
+        --name "t9c-$$-$RANDOM"
+        --hostname "t9-${image##*/}"
+        -e "TERM=${TERM:-xterm-256color}")
+    if [[ -S ${TERMINAL9_PANE_SOCKET-} ]]; then
+        _9container_run+=(
+            -v "$TERMINAL9_PANE_SOCKET:/run/terminal9/pane.sock"
+            -e "TERMINAL9_PANE_SOCKET=/run/terminal9/pane.sock")
+        if [[ -f $_9container_dir/9cmd ]]; then
+            for name in "${_9container_commands[@]}"; do
+                _9container_run+=(-v "$_9container_dir/9cmd:/usr/local/bin/$name:ro")
+            done
+        fi
+        [[ -S /run/net ]] &&
+            _9container_run+=(-v "/run/net:/run/net")
+    fi
+    if [[ -n $workdir ]]; then
+        [[ -d $workdir ]] || {
+            printf '9container: not a directory: %s\n' "$workdir" >&2; return 1; }
+        _9container_run+=(-v "$workdir:/work" -w /work)
+    fi
+    _9container_run+=("$image" /bin/sh -c
+        'exec bash -l 2>/dev/null || exec sh')
+}
+
+_9container_menu() {
+    local i=1 entry
+    printf 'Container distros (9container <name> or a full image):\n'
+    for entry in "${_9container_images[@]}"; do
+        printf '  %-13s %s\n' "${entry%%=*}" "${entry#*=}"
+    done
+}
+
+_9container_install_bundle() {
+    local root
+    root=$(cd -- "$(dirname -- "$1")" && pwd -P) || return 1
+    local plugin_dir=${XDG_CONFIG_HOME:-$HOME/.config}/terminal9/plugins
+    local f
+    for f in 9cmd 9container-shell 9container.9help; do
+        if [[ -f $root/$f ]]; then
+            cp -- "$root/$f" "$plugin_dir/$f" || return 1
+        fi
+    done
+    if [[ ! -x $plugin_dir/9cmd ]]; then
+        if [[ -f $root/9cmd.c ]] && command -v cc >/dev/null; then
+            cc -static -O2 -s -o "$plugin_dir/9cmd" "$root/9cmd.c" 2>/dev/null ||
+            cc -O2 -s -o "$plugin_dir/9cmd" "$root/9cmd.c" ||
+                printf '9container: could not build 9cmd; in-container 9* commands disabled.\n' >&2
+        else
+            printf '9container: 9cmd not found; in-container 9* commands disabled.\n' >&2
+        fi
+    fi
+    chmod +x "$plugin_dir/9cmd" "$plugin_dir/9container-shell" 2>/dev/null
+    _9container_write_manifest || return 1
+    printf '9container: installed. Run "9container pull" to prefetch the distro menu.\n'
+}
+
+_9container_write_manifest() {
+    local plugin_dir=${XDG_CONFIG_HOME:-$HOME/.config}/terminal9/plugins
+    local manifest=$plugin_dir/9container.bash.manifest temporary
+    [[ -d $plugin_dir && ! -L $plugin_dir ]] || return 0
+    if [[ -e $manifest && ( ! -f $manifest || ! -w $manifest ||
+          -L $manifest || -d $manifest ) ]]; then
+        printf '9container: unsafe plugin cleanup manifest path: %s\n' \
+            "$manifest" >&2
+        return 1
+    fi
+    temporary=$(mktemp "$plugin_dir/.9container-cleanup.XXXXXX") || return 1
+    {
+        printf 'terminal9-plugin-cleanup-v1\n'
+        printf '# version 1.0\n'
+        printf 'file 9cmd\n'
+        printf 'file 9cmd.c\n'
+        printf 'file 9container-shell\n'
+        printf 'file 9container.9help\n'
+    } > "$temporary" &&
+        mv -f -- "$temporary" "$manifest" || {
+            rm -f -- "$temporary"
+            printf '9container: could not register the plugin cleanup manifest.\n' >&2
+            return 1
+        }
+}
+
+# Install path: `plugin /path/9container.bash` copies this file, then
+# re-sources it with FUNCNAME[1]==plugin — copy the sidecars alongside.
+if [[ ${FUNCNAME[1]-} == plugin && -n ${source_file-} ]]; then
+    _9container_install_bundle "$source_file" || return 1
+elif [[ ! -f $_9container_dir/9cmd || ! -f $_9container_dir/9container-shell ]]; then
+    printf '9container: incomplete installation. Reinstall with plugin from the full bundle.\n' >&2
+fi
+
+9container() {
+    local private=0 window=0 image workdir arg
+    while (($#)); do
+        arg=$1; shift
+        case $arg in
+            --private) private=1 ;;
+            --window)  window=1 ;;
+            -*)  printf 'Usage: 9container [--private] [--window] <image> [dir]\n' \
+                        '       9container pull | ls | images\n' >&2; return 2 ;;
+            *)
+                if [[ -z ${image-} ]]; then image=$arg
+                elif [[ -z ${workdir-} ]]; then workdir=$arg
+                else printf '9container: too many arguments.\n' >&2; return 2; fi ;;
+        esac
+    done
+
+    case ${image-} in
+        images|'') _9container_menu; return 0 ;;
+        pull)
+            local engine entry rc=0
+            engine=$(_9container_engine) || {
+                printf '9container: podman or docker is required.\n' >&2; return 1; }
+            for entry in "${_9container_images[@]}"; do
+                "$engine" pull "${entry#*=}" || rc=1
+            done
+            return "$rc" ;;
+        ls)
+            local engine
+            engine=$(_9container_engine) || return 1
+            "$engine" ps --filter name=t9c-
+            return $? ;;
+    esac
+
+    image=$(_9container_resolve "$image")
+    _9container_run_args "$image" "${workdir-}" || return 1
+
+    if (( window )); then
+        # New terminal9 window whose pane shell IS the container run — the
+        # pane registers with the broker normally, so 9* commands work.
+        T9C_IMAGE=$image T9C_WORKDIR=${workdir-} T9C_ENGINE=$(_9container_engine) \
+        ${private:+TERMINAL9_PANE_PRIVATE=1} \
+        SHELL="$_9container_dir/9container-shell" terminal9 >/dev/null 2>&1 &
+        disown
+        return 0
+    fi
+
+    (( private )) && 9private on >/dev/null 2>&1
+    printf 'Terminal9: starting container %s — exit to return to a regular shell.\n' "$image"
+    "${_9container_run[@]}"
+    local rc=$?
+    exec bash -l 2>/dev/null || exec sh -l  # container gone: give the pane a fresh shell
+    return "$rc"
+}
+
+9containers() { 9container images; }

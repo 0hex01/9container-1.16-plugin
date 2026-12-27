@@ -1,0 +1,10 @@
+
+9container plugin (podman/docker required; needs group membership or rootless)
+  9container           Show the distro image menu
+  9container <image>   Run <image> in this pane; exit returns to a host shell
+  9container <i> <dir> Bind-mount <dir> at /work inside the container
+  9container --private <image>   Mark this pane private before entering
+  9container --window <image>    Dedicated window: every pane is the container
+  9container pull      Prefetch the menu's images
+  9container ls        List running 9container containers
+  9containers          Alias for the image menu
