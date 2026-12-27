@@ -19,7 +19,7 @@ name under `/usr/local/bin`, so it runs on musl/minimal images too).
 From a Terminal9 pane:
 
 ```sh
-plugin /path/to/9container-1.0-plugin/9container.bash
+plugin /path/to/9container-1.1-plugin/9container.bash
 ```
 
 The install hook copies `9cmd`, `9container-shell` and `9container.9help`

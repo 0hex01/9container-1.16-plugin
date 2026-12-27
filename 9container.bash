@@ -96,7 +96,7 @@ _9container_install_bundle() {
     root=$(cd -- "$(dirname -- "$1")" && pwd -P) || return 1
     local plugin_dir=${XDG_CONFIG_HOME:-$HOME/.config}/terminal9/plugins
     local f
-    for f in 9cmd 9container-shell 9container.9help; do
+    for f in 9cmd 9container-shell; do
         if [[ -f $root/$f ]]; then
             cp -- "$root/$f" "$plugin_dir/$f" || return 1
         fi
@@ -128,11 +128,10 @@ _9container_write_manifest() {
     temporary=$(mktemp "$plugin_dir/.9container-cleanup.XXXXXX") || return 1
     {
         printf 'terminal9-plugin-cleanup-v1\n'
-        printf '# version 1.0\n'
+        printf '# version 1.1\n'
         printf 'file 9cmd\n'
         printf 'file 9cmd.c\n'
         printf 'file 9container-shell\n'
-        printf 'file 9container.9help\n'
     } > "$temporary" &&
         mv -f -- "$temporary" "$manifest" || {
             rm -f -- "$temporary"
@@ -149,8 +148,60 @@ elif [[ ! -f $_9container_dir/9cmd || ! -f $_9container_dir/9container-shell ]];
     printf '9container: incomplete installation. Reinstall with plugin from the full bundle.\n' >&2
 fi
 
+_9container_help_section() {
+    cat <<'HELP'
+
+ 9CONTAINER — distro container panes (podman/docker required)
+   9container                load the plugin + pick a distro image — e.g. 9container
+   9container <image>        run <image> in this pane; exit returns to a host shell
+                            e.g. 9container alpine, 9container ubi9
+   9container <i> <dir>      also bind-mount <dir> at /work — e.g. 9container fedora ~/src
+   9container --private <i>  open an unlogged private container window
+   9container --window <i>   dedicated window: every pane is the container
+                            e.g. 9container --window debian
+   9container pull           prefetch the menu's images — e.g. 9container pull
+   9container ls             list running 9container containers
+   9containers               alias for the image menu
+   Inside the container the usual 9* commands (9private, 9clear, 9save,
+   9open, 9delete, 9netns, 9vm*, 9sandbox-net) still reach the host pane.
+HELP
+}
+
+# Gate like 9lab: commands refuse until `9container` loads the pane.
+_9container_gate() {
+    if [[ ( $- == *i* || -n ${TERMINAL9_PANE_SOCKET:-} ) && ${_9container_loaded:-0} != 1 ]]; then
+        printf 'Run 9container first to load the plugin in this pane.\n' >&2
+        return 1
+    fi
+    return 0
+}
+
 9container() {
     local private=0 window=0 image workdir arg
+    if (( $# == 0 )); then
+        case " ${TERMINAL9_9HELP_SECTIONS[*]-} " in
+            *" _9container_help_section "*) ;;
+            *) TERMINAL9_9HELP_SECTIONS+=(_9container_help_section) ;;
+        esac
+        if ! declare -F 9help >/dev/null; then
+            9help() {
+                command 9help "$@" || return $?
+                local fn
+                for fn in "${TERMINAL9_9HELP_SECTIONS[@]}"; do
+                    declare -F "$fn" >/dev/null && "$fn"
+                done
+            }
+        fi
+        _9container_loaded=1
+        printf '9container loaded — image menu follows; see 9help.\n'
+        _9container_menu
+        return 0
+    fi
+    if [[ ( $# == 1 ) && ( $1 == --help || $1 == -h || $1 == help ) ]]; then
+        _9container_help_section
+        return 0
+    fi
+    _9container_gate || return 1
     while (($#)); do
         arg=$1; shift
         case $arg in
