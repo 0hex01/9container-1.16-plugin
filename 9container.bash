@@ -1,5 +1,5 @@
 # terminal9-reload-on-install
-# Terminal9 9container 1.0 — distro container panes via podman/docker.
+# Terminal9 9container 1.2 — distro container panes via podman/docker.
 _9container_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || return 1
 
 # short-name=registry/image:tag — every genuinely independent distro lineage
@@ -55,7 +55,7 @@ _9container_resolve() {
 _9container_run_args() {
     local engine image=$1 workdir=$2 cmd name
     engine=$(_9container_engine) || {
-        printf '9container: podman or docker is required (apt install podman).\n' >&2
+        printf '9container: podman or docker is required — run 9container install.\n' >&2
         return 1
     }
     _9container_run=("$engine" run -it --rm
@@ -128,7 +128,7 @@ _9container_write_manifest() {
     temporary=$(mktemp "$plugin_dir/.9container-cleanup.XXXXXX") || return 1
     {
         printf 'terminal9-plugin-cleanup-v1\n'
-        printf '# version 1.1\n'
+        printf '# version 1.2\n'
         printf 'file 9cmd\n'
         printf 'file 9cmd.c\n'
         printf 'file 9container-shell\n'
@@ -160,6 +160,7 @@ _9container_help_section() {
    9container --window <i>   dedicated window: every pane is the container
                             e.g. 9container --window debian
    9container pull           prefetch the menu's images — e.g. 9container pull
+   9container install        install podman (asks for your sudo password)
    9container ls             list running 9container containers
    9containers               alias for the image menu
    Inside the container the usual 9* commands (9private, 9clear, 9save,
@@ -208,7 +209,7 @@ _9container_gate() {
             --private) private=1 ;;
             --window)  window=1 ;;
             -*)  printf 'Usage: 9container [--private] [--window] <image> [dir]\n' \
-                        '       9container pull | ls | images\n' >&2; return 2 ;;
+                        '       9container pull | ls | images | install\n' >&2; return 2 ;;
             *)
                 if [[ -z ${image-} ]]; then image=$arg
                 elif [[ -z ${workdir-} ]]; then workdir=$arg
@@ -221,7 +222,7 @@ _9container_gate() {
         pull)
             local engine entry rc=0
             engine=$(_9container_engine) || {
-                printf '9container: podman or docker is required.\n' >&2; return 1; }
+                printf '9container: podman or docker is required — run 9container install.\n' >&2; return 1; }
             for entry in "${_9container_images[@]}"; do
                 "$engine" pull "${entry#*=}" || rc=1
             done
@@ -231,6 +232,22 @@ _9container_gate() {
             engine=$(_9container_engine) || return 1
             "$engine" ps --filter name=t9c-
             return $? ;;
+        install)
+            local engine
+            if engine=$(_9container_engine) && "$engine" info >/dev/null 2>&1; then
+                printf '9container: %s already works — nothing to install.\n' "$engine"
+                return 0
+            fi
+            if [[ ${TERMINAL9_SANDBOX-} == 1 ]]; then
+                printf '9container: cannot install inside a sandbox pane.\n' >&2
+                return 1
+            fi
+            # Fresh interactive sudo validation in this pane (sudo -k drops any
+            # cached ticket), then install podman.
+            /usr/bin/sudo -k -- apt-get install -y podman || return 1
+            _9container_engine || return 1
+            printf '9container: podman installed — 9container <image> is ready.\n'
+            return 0 ;;
     esac
 
     image=$(_9container_resolve "$image")
