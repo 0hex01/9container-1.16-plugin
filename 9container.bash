@@ -265,9 +265,13 @@ _9container_gate() {
 
     (( private )) && 9private on >/dev/null 2>&1
     printf 'Terminal9: starting container %s — exit to return to a regular shell.\n' "$image"
+    # A stray SIGINT must not kill the pane's leader shell — terminal9 turns a
+    # dead pane child into a closed window. Shield the shell while the engine
+    # owns the tty, then simply return to the existing prompt.
+    trap '' INT
     "${_9container_run[@]}"
     local rc=$?
-    exec bash -l 2>/dev/null || exec sh -l  # container gone: give the pane a fresh shell
+    trap - INT
     return "$rc"
 }
 

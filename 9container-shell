@@ -25,4 +25,10 @@ fi
 [ -n "$workdir" ] && set -- "$@" -v "$workdir:/work" -w /work
 set -- "$@" "$image" /bin/sh -c 'exec bash -l 2>/dev/null || exec sh'
 
-exec "$@"
+# A stray SIGINT (Ctrl+C while the engine owns the tty) must not kill this
+# script — it is the pane's process, and its death closes the whole window.
+trap '' INT
+"$@"
+rc=$?
+trap - INT
+exec bash -l 2>/dev/null || exec sh -l
