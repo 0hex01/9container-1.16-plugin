@@ -77,10 +77,11 @@ _9container_run_args() {
     if [[ -n $workdir ]]; then
         [[ -d $workdir ]] || {
             printf '9container: not a directory: %s\n' "$workdir" >&2; return 1; }
-        _9container_run+=(-v "$workdir:/work" -w /work)
+        _9container_run+=(-v "$workdir:/work" -w /work
+            -e "T9C_WORKDIR=$workdir")
     fi
     _9container_run+=("$image" /bin/sh -c
-        'command -v bash >/dev/null 2>&1 && exec bash -l; exec sh')
+        "if [ -n \"$T9C_WORKDIR\" ]; then printf 'Files shared with the host live in /work (mounted from %s).\\nAnything outside /work is discarded when the container exits.\\n\\n' \"$T9C_WORKDIR\"; else printf 'Disposable container — anything you create here is discarded on exit.\\nTo share files with the host: 9container <image> <dir> mounts <dir> at /work.\\n\\n'; fi; command -v bash >/dev/null 2>&1 && exec bash -l; exec sh")
 }
 
 _9container_menu() {
