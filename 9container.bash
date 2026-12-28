@@ -80,7 +80,7 @@ _9container_run_args() {
         _9container_run+=(-v "$workdir:/work" -w /work)
     fi
     _9container_run+=("$image" /bin/sh -c
-        'exec bash -l 2>/dev/null || exec sh')
+        'command -v bash >/dev/null 2>&1 && exec bash -l; exec sh')
 }
 
 _9container_menu() {

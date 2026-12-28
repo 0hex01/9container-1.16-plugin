@@ -23,7 +23,7 @@ if [ -S "${TERMINAL9_PANE_SOCKET-}" ]; then
     [ -S /run/net ] && set -- "$@" -v /run/net:/run/net
 fi
 [ -n "$workdir" ] && set -- "$@" -v "$workdir:/work" -w /work
-set -- "$@" "$image" /bin/sh -c 'exec bash -l 2>/dev/null || exec sh'
+set -- "$@" "$image" /bin/sh -c 'command -v bash >/dev/null 2>&1 && exec bash -l; exec sh'
 
 # A stray SIGINT (Ctrl+C while the engine owns the tty) must not kill this
 # script — it is the pane's process, and its death closes the whole window.
