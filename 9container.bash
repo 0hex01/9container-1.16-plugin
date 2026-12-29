@@ -24,6 +24,16 @@ _9container_images=(
     "rhel9=docker.io/redhat/ubi9"
     "wolfi=cgr.dev/chainguard/wolfi-base"
     "slackware=docker.io/aclemons/slackware"   # community image (Slackware ARM maintainer)
+    "kali=docker.io/kalilinux/kali-rolling"            # offensive-security toolset
+    "parrot=docker.io/parrotsec/parrot"                # security + privacy toolset
+    "blackarch=docker.io/blackarchlinux/blackarch"     # Arch-based pentest repos
+    "rocky=docker.io/library/rockylinux"               # RHEL-compatible
+    "almalinux=docker.io/library/almalinux"            # RHEL-compatible
+    "centos=quay.io/centos/centos:stream9"             # RHEL upstream stream
+    "amazonlinux=docker.io/library/amazonlinux"        # AWS Linux
+    "devuan=docker.io/devuan/devuan"                   # Debian without systemd
+    "artix=docker.io/artixlinux/artixlinux"            # Arch without systemd
+    "busybox=docker.io/library/busybox"                # minimal userland
     "pwsh=mcr.microsoft.com/powershell:lts-debian-12"   # Microsoft PowerShell on Debian 12
 )
 
