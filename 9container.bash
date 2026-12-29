@@ -261,13 +261,17 @@ _9container_gate() {
             printf '9container: --scratch and a workdir are mutually exclusive.\n' >&2
             return 2; }
         scratch=1
-        local sbase=${XDG_STATE_HOME:-$HOME/.local/state}/terminal9/9container
-        mkdir -p "$sbase" || return 1
-        # sweep scratch dirs orphaned by dead panes (>1h), then mint a fresh one
-        find "$sbase" -maxdepth 1 -type d -name 'scratch-*' -mmin +60 \
+        # scratch dirs live directly under $HOME (e.g. ~/scratch-f6NF3S)
+        # sweep orphans older than 1h (fallback for leaked reapers), then mint
+        find "$HOME" -maxdepth 1 -type d -name 'scratch-*' -mmin +60 \
             -exec rm -rf {} + 2>/dev/null
-        workdir=$(mktemp -d "$sbase/scratch-XXXXXX") || return 1
+        workdir=$(mktemp -d "$HOME/scratch-XXXXXX") || return 1
         scratch_dir=$workdir
+        # detached reaper: when THIS pane dies (kill, window close, crash)
+        # the scratch dir still gets removed — pane teardown can't run in
+        # a dead shell, so a session-detached watcher does it.
+        ( setsid bash -c 'while kill -0 "$1" 2>/dev/null; do sleep 3; done; rm -rf -- "$2"' \
+            _ $$ "$scratch_dir" & ) 2>/dev/null
     fi
     image=$(_9container_resolve "$image")
     _9container_run_args "$image" "${workdir-}" "$scratch" "${typed:-$image}" || return 1
