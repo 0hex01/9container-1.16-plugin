@@ -145,7 +145,7 @@ _9container_write_manifest() {
     temporary=$(mktemp "$plugin_dir/.9container-cleanup.XXXXXX") || return 1
     {
         printf 'terminal9-plugin-cleanup-v1\n'
-        printf '# version 1.2\n'
+        printf '# version 1.3\n'
         printf 'file 9cmd\n'
         printf 'file 9cmd.c\n'
         printf 'file 9container-shell\n'
@@ -261,9 +261,9 @@ _9container_gate() {
                 printf '9container: cannot install inside a sandbox pane.\n' >&2
                 return 1
             fi
-            # Fresh interactive sudo validation in this pane (sudo -k drops any
-            # cached ticket), then install podman.
-            /usr/bin/sudo -k -- apt-get install -y podman || return 1
+            # Interactive sudo validation in this pane (cached credentials
+            # from 9passwordx satisfy it without prompting).
+            /usr/bin/sudo -- apt-get install -y podman || return 1
             _9container_engine || return 1
             printf '9container: podman installed — 9container <image> is ready.\n'
             return 0 ;;
@@ -287,6 +287,9 @@ _9container_gate() {
             _ $$ "$scratch_dir" & ) 2>/dev/null
     fi
     image=$(_9container_resolve "$image")
+    # Launching a container requires sudo authentication; a cached ticket
+    # (9passwordx) satisfies this silently, otherwise it prompts once here.
+    /usr/bin/sudo -p 'Terminal9: launch 9container (sudo password): ' -v || return 1
     _9container_run_args "$image" "${workdir-}" "$scratch" "${typed:-$image}" || return 1
 
     if (( window )); then
