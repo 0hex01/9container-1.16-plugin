@@ -161,7 +161,7 @@ _9container_help_section() {
    9container <i> <dir>      also bind-mount <dir> at /work — e.g. 9container fedora ~/src
    9container --private <i>  open an unlogged private container window
    9container --window <i>   dedicated window: every pane is the container
-   9container --scratch <i>  scratch dir at /work — torn down on exit
+   9container <i>            scratch dir at /work — torn down on exit
                             e.g. 9container --window debian
    9container pull           prefetch the menu's images — e.g. 9container pull
    9container install        install podman (asks for your sudo password)
@@ -255,10 +255,11 @@ _9container_gate() {
             return 0 ;;
     esac
 
-    if (( scratch )); then
+    if (( scratch )) || [[ -z ${workdir-} ]]; then
         [[ -z ${workdir-} ]] || {
             printf '9container: --scratch and a workdir are mutually exclusive.\n' >&2
             return 2; }
+        scratch=1
         local sbase=${XDG_STATE_HOME:-$HOME/.local/state}/terminal9/9container
         mkdir -p "$sbase" || return 1
         # sweep scratch dirs orphaned by dead panes (>1h), then mint a fresh one
