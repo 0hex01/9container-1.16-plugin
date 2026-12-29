@@ -27,7 +27,7 @@ if [ -n "$workdir" ]; then
     workdir=$(cd -- "$workdir" && pwd -P) || exit 1
     set -- "$@" -v "$workdir:/work" -w /work -e "T9C_WORKDIR=$workdir" -e "T9C_SCRATCH=$scratch"
 fi
-set -- "$@" "$image" /bin/sh -c "if [ \"\$T9C_SCRATCH\" = 1 ]; then printf 'host system: %s\ncontainer:   /work — deleted when this container exits.\\nCopy anything you want to keep elsewhere first.\\n\\n' \"\$T9C_WORKDIR\"; elif [ -n \"\$T9C_WORKDIR\" ]; then printf 'host system: %s\ncontainer:   /work — writes here persist on the host.\\nAnything outside /work is discarded when the container exits.\\n\\n' \"\$T9C_WORKDIR\"; else printf 'Disposable container — anything you create here is discarded on exit.\\nTo share files with the host: 9container <image> <dir> mounts <dir> at /work.\\n\\n'; fi; command -v bash >/dev/null 2>&1 && exec bash -l; exec sh"
+set -- "$@" "$image" /bin/sh -c "if [ \"\$T9C_SCRATCH\" = 1 ]; then printf 'host system: %s\ncontainer:   /work — deleted when this container exits.\\nCopy anything you want to keep elsewhere first.\\n\\n' \"\$T9C_WORKDIR\"; elif [ -n \"\$T9C_WORKDIR\" ]; then printf 'host system: %s\ncontainer:   /work — writes here persist on the host.\\nAnything outside /work is discarded when the container exits.\\n\\n' \"\$T9C_WORKDIR\"; else printf 'Disposable container — anything you create here is discarded on exit.\\nTo share files with the host: 9container <image> <dir> mounts <dir> at /work.\\n\\n'; fi; export PATH="/work:$PATH"; command -v bash >/dev/null 2>&1 && exec bash -l; exec sh"
 
 # A stray SIGINT (Ctrl+C while the engine owns the tty) must not kill this
 # script — it is the pane's process, and its death closes the whole window.
