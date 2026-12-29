@@ -75,6 +75,19 @@ _9container_run_args() {
         [[ -S /run/net ]] &&
             _9container_run+=(-v "/run/net:/run/net")
     fi
+    # GUI forwarding — X11 socket + cookie, Wayland socket if present.
+    # All best-effort: headless hosts simply get no display mounts.
+    if [[ -n ${DISPLAY-} && -d /tmp/.X11-unix ]]; then
+        _9container_run+=(-v /tmp/.X11-unix:/tmp/.X11-unix -e "DISPLAY=$DISPLAY")
+        local xauth=${XAUTHORITY:-$HOME/.Xauthority}   # often unset, file exists
+        [[ -f $xauth ]] &&
+            _9container_run+=(-v "$xauth:/root/.Xauthority:ro"
+                -e XAUTHORITY=/root/.Xauthority)
+    fi
+    if [[ -n ${WAYLAND_DISPLAY-} && -S ${XDG_RUNTIME_DIR-}/$WAYLAND_DISPLAY ]]; then
+        _9container_run+=(-v "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY:$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+            -e "WAYLAND_DISPLAY=$WAYLAND_DISPLAY" -e "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR")
+    fi
     if [[ -n $workdir ]]; then
         [[ -d $workdir ]] || {
             printf '9container: not a directory: %s\n' "$workdir" >&2; return 1; }

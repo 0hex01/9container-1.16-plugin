@@ -23,6 +23,16 @@ if [ -S "${TERMINAL9_PANE_SOCKET-}" ]; then
     fi
     [ -S /run/net ] && set -- "$@" -v /run/net:/run/net
 fi
+if [ -n "${DISPLAY-}" ] && [ -d /tmp/.X11-unix ]; then
+    set -- "$@" -v /tmp/.X11-unix:/tmp/.X11-unix -e "DISPLAY=$DISPLAY"
+    xauth=${XAUTHORITY:-$HOME/.Xauthority}
+    [ -f "$xauth" ] && set -- "$@" -v "$xauth:/root/.Xauthority:ro" \
+        -e XAUTHORITY=/root/.Xauthority
+fi
+if [ -n "${WAYLAND_DISPLAY-}" ] && [ -S "${XDG_RUNTIME_DIR-}/$WAYLAND_DISPLAY" ]; then
+    set -- "$@" -v "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY:$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" \
+        -e "WAYLAND_DISPLAY=$WAYLAND_DISPLAY" -e "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+fi
 if [ -n "$workdir" ]; then
     workdir=$(cd -- "$workdir" && pwd -P) || exit 1
     set -- "$@" -v "$workdir:/work" -w /work -e "T9C_WORKDIR=$workdir" -e "T9C_SCRATCH=$scratch"
