@@ -22,7 +22,10 @@ if [ -S "${TERMINAL9_PANE_SOCKET-}" ]; then
     fi
     [ -S /run/net ] && set -- "$@" -v /run/net:/run/net
 fi
-[ -n "$workdir" ] && set -- "$@" -v "$workdir:/work" -w /work -e "T9C_WORKDIR=$workdir"
+if [ -n "$workdir" ]; then
+    workdir=$(cd -- "$workdir" && pwd -P) || exit 1
+    set -- "$@" -v "$workdir:/work" -w /work -e "T9C_WORKDIR=$workdir"
+fi
 set -- "$@" "$image" /bin/sh -c "if [ -n \"$T9C_WORKDIR\" ]; then printf 'Files shared with the host live in /work (mounted from %s).\\nAnything outside /work is discarded when the container exits.\\n\\n' \"$T9C_WORKDIR\"; else printf 'Disposable container — anything you create here is discarded on exit.\\nTo share files with the host: 9container <image> <dir> mounts <dir> at /work.\\n\\n'; fi; command -v bash >/dev/null 2>&1 && exec bash -l; exec sh"
 
 # A stray SIGINT (Ctrl+C while the engine owns the tty) must not kill this

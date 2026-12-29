@@ -77,6 +77,8 @@ _9container_run_args() {
     if [[ -n $workdir ]]; then
         [[ -d $workdir ]] || {
             printf '9container: not a directory: %s\n' "$workdir" >&2; return 1; }
+        # canonical absolute path — the banner shows the real host path
+        workdir=$(cd -- "$workdir" && pwd -P) || return 1
         _9container_run+=(-v "$workdir:/work" -w /work
             -e "T9C_WORKDIR=$workdir")
     fi
