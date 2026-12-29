@@ -298,7 +298,7 @@ _9container_gate() {
         # Foreground launch: the launcher exits right after the sudo gate
         # and the window detaches itself; a backgrounded launcher's sudo
         # prompt would SIGTTIN-stop unseen.
-        T9C_IMAGE=$image T9C_WORKDIR=${workdir-} T9C_ENGINE=$(_9container_engine) \
+        env T9C_IMAGE=$image T9C_WORKDIR=${workdir-} T9C_ENGINE=$(_9container_engine) \
         T9C_SCRATCH=$scratch T9C_NAME=${typed:-$image} \
         ${private:+TERMINAL9_PANE_PRIVATE=1} \
         SHELL="$_9container_dir/9container-shell" terminal9 >/dev/null || {
