@@ -173,6 +173,9 @@ _9container_help_section() {
    9container <image>        run <image> in this pane; exit returns to a host shell
                             e.g. 9container alpine, 9container rhel9
    9container <i> <dir>      also bind-mount <dir> at /work — e.g. 9container fedora ~/src
+                            the banner's "host system:" path is a Ctrl+Click
+                            link that opens the folder in the file manager
+                            (needs terminal9 3.9.32+)
    9container --private <i>  open an unlogged private container window
    9container --window <i>   dedicated window: every pane is the container
    9container <i>            scratch dir at /work — torn down on exit
