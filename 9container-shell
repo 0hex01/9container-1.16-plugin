@@ -6,6 +6,7 @@ dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
 image=${T9C_IMAGE:?9container-shell: T9C_IMAGE unset}
 engine=${T9C_ENGINE:-docker}
 workdir=${T9C_WORKDIR-}
+scratch=${T9C_SCRATCH:-0}
 
 set -- "$engine" run -it --rm --name "t9c-$$-$RANDOM" \
     --hostname "t9-${image##*/}" -e "TERM=${TERM:-xterm-256color}"
@@ -24,9 +25,9 @@ if [ -S "${TERMINAL9_PANE_SOCKET-}" ]; then
 fi
 if [ -n "$workdir" ]; then
     workdir=$(cd -- "$workdir" && pwd -P) || exit 1
-    set -- "$@" -v "$workdir:/work" -w /work -e "T9C_WORKDIR=$workdir"
+    set -- "$@" -v "$workdir:/work" -w /work -e "T9C_WORKDIR=$workdir" -e "T9C_SCRATCH=$scratch"
 fi
-set -- "$@" "$image" /bin/sh -c "if [ -n \"$T9C_WORKDIR\" ]; then printf 'Files shared with the host live in /work (mounted from %s).\\nAnything outside /work is discarded when the container exits.\\n\\n' \"$T9C_WORKDIR\"; else printf 'Disposable container — anything you create here is discarded on exit.\\nTo share files with the host: 9container <image> <dir> mounts <dir> at /work.\\n\\n'; fi; command -v bash >/dev/null 2>&1 && exec bash -l; exec sh"
+set -- "$@" "$image" /bin/sh -c "if [ \"\$T9C_SCRATCH\" = 1 ]; then printf 'Scratch workspace at /work — host dir %s is deleted when this container exits.\\nCopy anything you want to keep elsewhere first.\\n\\n' \"\$T9C_WORKDIR\"; elif [ -n \"\$T9C_WORKDIR\" ]; then printf 'Files shared with the host live in /work (mounted from %s).\\nAnything outside /work is discarded when the container exits.\\n\\n' \"\$T9C_WORKDIR\"; else printf 'Disposable container — anything you create here is discarded on exit.\\nTo share files with the host: 9container <image> <dir> mounts <dir> at /work.\\n\\n'; fi; command -v bash >/dev/null 2>&1 && exec bash -l; exec sh"
 
 # A stray SIGINT (Ctrl+C while the engine owns the tty) must not kill this
 # script — it is the pane's process, and its death closes the whole window.

@@ -53,7 +53,7 @@ _9container_resolve() {
 
 # Assemble the run argv into _9container_run[]: $1=image $2=workdir-or-empty
 _9container_run_args() {
-    local engine image=$1 workdir=$2 cmd name
+    local engine image=$1 workdir=$2 scratch=${3:-0} cmd name
     engine=$(_9container_engine) || {
         printf '9container: podman or docker is required — run 9container install.\n' >&2
         return 1
@@ -80,10 +80,10 @@ _9container_run_args() {
         # canonical absolute path — the banner shows the real host path
         workdir=$(cd -- "$workdir" && pwd -P) || return 1
         _9container_run+=(-v "$workdir:/work" -w /work
-            -e "T9C_WORKDIR=$workdir")
+            -e "T9C_WORKDIR=$workdir" -e "T9C_SCRATCH=$scratch")
     fi
     _9container_run+=("$image" /bin/sh -c
-        "if [ -n \"$T9C_WORKDIR\" ]; then printf 'Files shared with the host live in /work (mounted from %s).\\nAnything outside /work is discarded when the container exits.\\n\\n' \"$T9C_WORKDIR\"; else printf 'Disposable container — anything you create here is discarded on exit.\\nTo share files with the host: 9container <image> <dir> mounts <dir> at /work.\\n\\n'; fi; command -v bash >/dev/null 2>&1 && exec bash -l; exec sh")
+        "if [ \"\$T9C_SCRATCH\" = 1 ]; then printf 'Scratch workspace at /work — host dir %s is deleted when this container exits.\\nCopy anything you want to keep elsewhere first.\\n\\n' \"\$T9C_WORKDIR\"; elif [ -n \"\$T9C_WORKDIR\" ]; then printf 'Files shared with the host live in /work (mounted from %s).\\nAnything outside /work is discarded when the container exits.\\n\\n' \"\$T9C_WORKDIR\"; else printf 'Disposable container — anything you create here is discarded on exit.\\nTo share files with the host: 9container <image> <dir> mounts <dir> at /work.\\n\\n'; fi; command -v bash >/dev/null 2>&1 && exec bash -l; exec sh")
 }
 
 _9container_menu() {
@@ -161,6 +161,7 @@ _9container_help_section() {
    9container <i> <dir>      also bind-mount <dir> at /work — e.g. 9container fedora ~/src
    9container --private <i>  open an unlogged private container window
    9container --window <i>   dedicated window: every pane is the container
+   9container --scratch <i>  scratch dir at /work — torn down on exit
                             e.g. 9container --window debian
    9container pull           prefetch the menu's images — e.g. 9container pull
    9container install        install podman (asks for your sudo password)
@@ -181,7 +182,7 @@ _9container_gate() {
 }
 
 9container() {
-    local private=0 window=0 image workdir arg
+    local private=0 window=0 scratch=0 image workdir arg scratch_dir=
     if (( $# == 0 )); then
         case " ${TERMINAL9_9HELP_SECTIONS[*]-} " in
             *" _9container_help_section "*) ;;
@@ -211,7 +212,8 @@ _9container_gate() {
         case $arg in
             --private) private=1 ;;
             --window)  window=1 ;;
-            -*)  printf 'Usage: 9container [--private] [--window] <image> [dir]\n' \
+            --scratch) scratch=1 ;;
+            -*)  printf 'Usage: 9container [--private] [--window] [--scratch] <image> [dir]\n' \
                         '       9container pull | ls | images | install\n' >&2; return 2 ;;
             *)
                 if [[ -z ${image-} ]]; then image=$arg
@@ -253,13 +255,26 @@ _9container_gate() {
             return 0 ;;
     esac
 
+    if (( scratch )); then
+        [[ -z ${workdir-} ]] || {
+            printf '9container: --scratch and a workdir are mutually exclusive.\n' >&2
+            return 2; }
+        local sbase=${XDG_STATE_HOME:-$HOME/.local/state}/terminal9/9container
+        mkdir -p "$sbase" || return 1
+        # sweep scratch dirs orphaned by dead panes (>1h), then mint a fresh one
+        find "$sbase" -maxdepth 1 -type d -name 'scratch-*' -mmin +60 \
+            -exec rm -rf {} + 2>/dev/null
+        workdir=$(mktemp -d "$sbase/scratch-XXXXXX") || return 1
+        scratch_dir=$workdir
+    fi
     image=$(_9container_resolve "$image")
-    _9container_run_args "$image" "${workdir-}" || return 1
+    _9container_run_args "$image" "${workdir-}" "$scratch" || return 1
 
     if (( window )); then
         # New terminal9 window whose pane shell IS the container run — the
         # pane registers with the broker normally, so 9* commands work.
         T9C_IMAGE=$image T9C_WORKDIR=${workdir-} T9C_ENGINE=$(_9container_engine) \
+        T9C_SCRATCH=$scratch \
         ${private:+TERMINAL9_PANE_PRIVATE=1} \
         SHELL="$_9container_dir/9container-shell" terminal9 >/dev/null 2>&1 &
         disown
@@ -275,6 +290,9 @@ _9container_gate() {
     "${_9container_run[@]}"
     local rc=$?
     trap - INT
+    if [[ -n $scratch_dir && $scratch_dir == */scratch-* && -d $scratch_dir ]]; then
+        rm -rf -- "$scratch_dir"
+    fi
     return "$rc"
 }
 
