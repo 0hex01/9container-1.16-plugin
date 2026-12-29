@@ -301,7 +301,11 @@ _9container_gate() {
         T9C_IMAGE=$image T9C_WORKDIR=${workdir-} T9C_ENGINE=$(_9container_engine) \
         T9C_SCRATCH=$scratch T9C_NAME=${typed:-$image} \
         ${private:+TERMINAL9_PANE_PRIVATE=1} \
-        SHELL="$_9container_dir/9container-shell" terminal9 >/dev/null 2>&1
+        SHELL="$_9container_dir/9container-shell" terminal9 >/dev/null || {
+            rc=$?
+            printf '9container: window launch failed (exit %s) — no window opened.\n' "$rc" >&2
+            return "$rc"
+        }
         return 0
     fi
 
