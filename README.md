@@ -1,5 +1,12 @@
 # 9container — distro container panes for Terminal9
 
+The preferred method of install is adding the apt repo and installing from it directly:
+
+```sh
+curl -fsSL https://0hex01.github.io/0hex01-apt-repo/install.sh | sudo bash
+sudo apt install terminal9-9container-plugin
+```
+
 Run any container distro inside a Terminal9 pane. `9container` replaces the
 pane's contents with a container shell (the `9vm` model): the pane stays
 broker-registered, so the usual `9*` commands — `9private`, `9clear`,
