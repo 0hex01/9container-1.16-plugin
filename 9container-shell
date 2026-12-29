@@ -9,7 +9,7 @@ workdir=${T9C_WORKDIR-}
 scratch=${T9C_SCRATCH:-0}
 
 set -- "$engine" run -it --rm --name "t9c-$$-$RANDOM" \
-    --hostname "t9-${image##*/}" -e "TERM=${TERM:-xterm-256color}"
+    --hostname "t9-${T9C_NAME:-${image##*/}}" -e "TERM=${TERM:-xterm-256color}"
 
 if [ -S "${TERMINAL9_PANE_SOCKET-}" ]; then
     set -- "$@" -v "$TERMINAL9_PANE_SOCKET:/run/terminal9/pane.sock" \

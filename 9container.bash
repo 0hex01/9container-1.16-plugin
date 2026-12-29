@@ -21,7 +21,7 @@ _9container_images=(
     "openmandriva=docker.io/openmandriva/cooker"
     "photon=docker.io/library/photon"
     "chimera=docker.io/chimeralinux/chimera"
-    "ubi9=registry.access.redhat.com/ubi9/ubi"
+    "rhel9=docker.io/redhat/ubi9"
     "wolfi=cgr.dev/chainguard/wolfi-base"
     "slackware=docker.io/aclemons/slackware"   # community image (Slackware ARM maintainer)
 )
@@ -42,6 +42,7 @@ _9container_engine() {
 # that already looks like registry/name or name:tag.
 _9container_resolve() {
     local arg=$1 entry
+    [[ $arg == ubi9 || $arg == rhel ]] && arg=rhel9  # old name + bare rhel
     for entry in "${_9container_images[@]}"; do
         [[ ${entry%%=*} == "$arg" ]] && { printf '%s' "${entry#*=}"; return 0; }
     done
@@ -53,14 +54,14 @@ _9container_resolve() {
 
 # Assemble the run argv into _9container_run[]: $1=image $2=workdir-or-empty
 _9container_run_args() {
-    local engine image=$1 workdir=$2 scratch=${3:-0} cmd name
+    local engine image=$1 workdir=$2 scratch=${3:-0} name=${4:-${image##*/}} cmd
     engine=$(_9container_engine) || {
         printf '9container: podman or docker is required — run 9container install.\n' >&2
         return 1
     }
     _9container_run=("$engine" run -it --rm
         --name "t9c-$$-$RANDOM"
-        --hostname "t9-${image##*/}"
+        --hostname "t9-$name"
         -e "TERM=${TERM:-xterm-256color}")
     if [[ -S ${TERMINAL9_PANE_SOCKET-} ]]; then
         _9container_run+=(
@@ -157,7 +158,7 @@ _9container_help_section() {
  9CONTAINER — distro container panes (podman/docker required)
    9container                load the plugin + pick a distro image — e.g. 9container
    9container <image>        run <image> in this pane; exit returns to a host shell
-                            e.g. 9container alpine, 9container ubi9
+                            e.g. 9container alpine, 9container rhel9
    9container <i> <dir>      also bind-mount <dir> at /work — e.g. 9container fedora ~/src
    9container --private <i>  open an unlogged private container window
    9container --window <i>   dedicated window: every pane is the container
@@ -182,7 +183,7 @@ _9container_gate() {
 }
 
 9container() {
-    local private=0 window=0 scratch=0 image workdir arg scratch_dir=
+    local private=0 window=0 scratch=0 image workdir arg scratch_dir= typed=
     if (( $# == 0 )); then
         case " ${TERMINAL9_9HELP_SECTIONS[*]-} " in
             *" _9container_help_section "*) ;;
@@ -216,7 +217,7 @@ _9container_gate() {
             -*)  printf 'Usage: 9container [--private] [--window] [--scratch] <image> [dir]\n' \
                         '       9container pull | ls | images | install\n' >&2; return 2 ;;
             *)
-                if [[ -z ${image-} ]]; then image=$arg
+                if [[ -z ${image-} ]]; then image=$arg; typed=$arg
                 elif [[ -z ${workdir-} ]]; then workdir=$arg
                 else printf '9container: too many arguments.\n' >&2; return 2; fi ;;
         esac
@@ -269,13 +270,13 @@ _9container_gate() {
         scratch_dir=$workdir
     fi
     image=$(_9container_resolve "$image")
-    _9container_run_args "$image" "${workdir-}" "$scratch" || return 1
+    _9container_run_args "$image" "${workdir-}" "$scratch" "${typed:-$image}" || return 1
 
     if (( window )); then
         # New terminal9 window whose pane shell IS the container run — the
         # pane registers with the broker normally, so 9* commands work.
         T9C_IMAGE=$image T9C_WORKDIR=${workdir-} T9C_ENGINE=$(_9container_engine) \
-        T9C_SCRATCH=$scratch \
+        T9C_SCRATCH=$scratch T9C_NAME=${typed:-$image} \
         ${private:+TERMINAL9_PANE_PRIVATE=1} \
         SHELL="$_9container_dir/9container-shell" terminal9 >/dev/null 2>&1 &
         disown
