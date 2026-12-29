@@ -36,6 +36,7 @@ _9container_images=(
     "busybox=docker.io/library/busybox"                # minimal userland
     "deepin=docker.io/linuxdeepin/deepin"              # deepin Linux userland
     "salix=docker.io/salixos/salix64"                  # Salix (Slackware-derived, official)
+    "slitaz=docker.io/slitaz/slitaz-base"              # SliTaz — tiny rolling distro (official)
     "cachyos=docker.io/cachyos/cachyos"                # optimized Arch (generic x86-64)
     "cachyos-v3=docker.io/cachyos/cachyos-v3"          # optimized Arch (x86-64-v3, needs AVX2)
     "pwsh=mcr.microsoft.com/powershell:lts-debian-12"   # Microsoft PowerShell on Debian 12
