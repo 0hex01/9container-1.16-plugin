@@ -51,7 +51,8 @@ _9container_images=(
 # Commands mounted inside each container — the static 9cmd binary is bound
 # at each of these names so the usual pane commands reach the host pane.
 _9container_commands=(9private 9clear 9sandbox 9vm 9vm-gui 9vmopen 9vmdelete
-    9vmpause 9pause vmpause 9vm-pause 9netns 9sandbox-net 9save 9open 9delete)
+    9vmpause 9pause vmpause 9vm-pause 9netns 9sandbox-net 9save 9open 9delete
+    9container)
 
 _9container_engine() {
     if [[ -n ${T9C_ENGINE-} ]]; then
@@ -98,6 +99,27 @@ _9container_run_args() {
         fi
         [[ -S /run/net ]] &&
             _9container_run+=(-v "/run/net:/run/net")
+    fi
+    # Host engine socket — the in-container 9container commands (9cmd at
+    # /usr/local/bin/9container) talk the docker-compat API on it. podman's
+    # user socket is socket-activated; start the unit if it's absent.
+    local esock=
+    case $engine in
+        podman)
+            esock=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock
+            [[ -S $esock ]] || systemctl --user start podman.socket 2>/dev/null ;;
+        docker)
+            for esock in "${XDG_RUNTIME_DIR-}/docker.sock" /var/run/docker.sock; do
+                [[ -S $esock ]] && break; esock=
+            done ;;
+    esac
+    if [[ -S ${esock-} ]]; then
+        _9container_run+=(-v "$esock:/run/9c-engine.sock"
+            -e "T9C_ENGINE_SOCK=/run/9c-engine.sock")
+        local registry=$(_9container_saved_dir)
+        mkdir -p -- "$registry" &&
+            _9container_run+=(-v "$registry:/run/9c-saved"
+                -e "T9C_SAVED_DIR=/run/9c-saved")
     fi
     # GUI forwarding — X11 socket + cookie, Wayland socket if present.
     # All best-effort: headless hosts simply get no display mounts.
@@ -314,7 +336,9 @@ _9container_help_section() {
    9container saved          list saved containers
    9containers               alias for the image menu
    Inside the container the usual 9* commands (9private, 9clear, 9save,
-   9open, 9delete, 9netns, 9vm*, 9sandbox-net) still reach the host pane.
+   9open, 9delete, 9netns, 9vm*, 9sandbox-net) still reach the host pane,
+   and 9container ls | save <n> | saved | delete <n> reach the
+   host engine through the mounted API socket.
 HELP
 }
 

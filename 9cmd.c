@@ -5,6 +5,7 @@
  * The plugin bind-mounts this single binary at each command path
  * (/usr/local/bin/9save, ...); dispatch is on argv[0]'s basename, or on
  * argv[1] when invoked as `9cmd <name>` — mirrors pane-command. */
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +52,231 @@ static int usage(const char *name, const struct act *acts) {
     return 2;
 }
 
+/* ---- 9container ops over the host engine socket --------------------
+ * Bound at /usr/local/bin/9container inside containers. Speaks the
+ * docker-compat REST API on the mounted podman/docker socket so in-pane
+ * container commands (ls/save/saved/delete) work without podman inside. */
+
+static const char *engine_sock(void) {
+    const char *p = getenv("T9C_ENGINE_SOCK");
+    return (p && *p) ? p : "/run/9c-engine.sock";
+}
+
+static int unix_request(const char *path, const char *req,
+                        char *out, size_t cap) {
+    int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (s < 0) return -1;
+    struct sockaddr_un a = {.sun_family = AF_UNIX};
+    snprintf(a.sun_path, sizeof a.sun_path, "%s", path);
+    if (connect(s, (void *)&a, sizeof a) < 0) { close(s); return -1; }
+    size_t len = strlen(req), off = 0;
+    while (off < len) {
+        ssize_t w = send(s, req + off, len - off, 0);
+        if (w <= 0) { close(s); return -1; }
+        off += w;
+    }
+    size_t got = 0;
+    while (got < cap - 1) {
+        ssize_t r = recv(s, out + got, cap - 1 - got, 0);
+        if (r <= 0) break;
+        got += r;
+    }
+    close(s);
+    out[got] = 0;
+    return 0;
+}
+
+/* returns body pointer inside resp, sets *status; NULL on no HTTP reply */
+static char *http_body(char *resp, int *status) {
+    *status = 0;
+    if (strncmp(resp, "HTTP/", 5)) return NULL;
+    char *sp = strchr(resp, ' ');
+    if (sp) *status = atoi(sp + 1);
+    char *b = strstr(resp, "\r\n\r\n");
+    return b ? b + 4 : NULL;
+}
+
+/* copy the value after key ("...":"<v> or ["...":["/<v>) up to next quote */
+static int jval(const char *p, const char *key, char *out, size_t cap,
+                const char **after) {
+    p = strstr(p, key);
+    if (!p) return -1;
+    p += strlen(key);
+    size_t n = 0;
+    while (p[n] && p[n] != '"' && n + 1 < cap) { out[n] = p[n]; n++; }
+    out[n] = 0;
+    if (after) *after = p + n;
+    return 0;
+}
+
+static void name_pane(const char *name, char *pane, size_t cap) {
+    /* t9c-<pane pid>-<rand> -> <pane pid> */
+    const char *p = name;
+    if (!strncmp(name, "t9c-", 4)) p = name + 4;
+    size_t n = 0;
+    while (p[n] && p[n] != '-' && n + 1 < cap) { pane[n] = p[n]; n++; }
+    pane[n] = 0;
+}
+
+static int valid_name(const char *n) {
+    if (!*n) return 0;
+    for (; *n; n++)
+        if (!((*n >= 'a' && *n <= 'z') || (*n >= 'A' && *n <= 'Z') ||
+              (*n >= '0' && *n <= '9') || *n == '.' || *n == '_' || *n == '-'))
+            return 0;
+    return 1;
+}
+
+static int c9_list(const char *sock) {
+    static char resp[1 << 20];
+    const char *req =
+        "GET /v1.40/containers/json?filters=%7B%22name%22%3A%5B%22t9c-%22%5D%7D "
+        "HTTP/1.0\r\nHost: d\r\n\r\n";
+    if (unix_request(sock, req, resp, sizeof resp)) {
+        fputs("9container: cannot reach the host engine socket.\n", stderr);
+        return 1;
+    }
+    int st; char *body = http_body(resp, &st);
+    if (!body || st / 100 != 2) {
+        fprintf(stderr, "9container: engine returned %d.\n", st);
+        return 1;
+    }
+    const char *p = body;
+    char name[128], img[160], status[80], pane[32];
+    int n = 0;
+    while (!jval(p, "\"Names\":[\"", name, sizeof name, &p)) {
+        if (jval(p, "\"Image\":\"", img, sizeof img, NULL) ||
+            jval(p, "\"Status\":\"", status, sizeof status, NULL))
+            break;
+        name_pane(*name == '/' ? name + 1 : name, pane, sizeof pane);
+        printf("pane %-8s %-38s %s\n", pane, img, status);
+        n++;
+    }
+    if (!n) puts("9container: nothing running.");
+    return 0;
+}
+
+static const char *saved_dir(void) {
+    const char *p = getenv("T9C_SAVED_DIR");
+    return (p && *p) ? p : "/run/9c-saved";
+}
+
+static int c9_save(const char *sock, const char *name) {
+    char ctr[128];
+    const char *self = getenv("T9C_CONTAINER");
+    if (self && *self) {
+        snprintf(ctr, sizeof ctr, "%s", self);
+    } else {
+        fputs("9container: not inside a container — nothing to save.\n", stderr);
+        return 2;
+    }
+    static char resp[65536];
+    char req[640];
+    snprintf(req, sizeof req,
+        "POST /v1.40/commit?container=%s&repo=localhost%%2F9container-saved%%2F%s "
+        "HTTP/1.0\r\nHost: d\r\nContent-Length: 0\r\n\r\n", ctr, name);
+    if (unix_request(sock, req, resp, sizeof resp)) {
+        fputs("9container: cannot reach the host engine socket.\n", stderr);
+        return 1;
+    }
+    int st; char *body = http_body(resp, &st);
+    if (!body || st / 100 != 2) {
+        fprintf(stderr, "9container: commit failed (engine %d): %.160s\n", st, body ? body : "");
+        return 1;
+    }
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", saved_dir(), name);
+    FILE *f = fopen(path, "w");
+    if (f) {
+        fprintf(f, "image=localhost/9container-saved/%s\nworkdir=%s\n",
+                name, getenv("T9C_WORKDIR") ? getenv("T9C_WORKDIR") : "");
+        fclose(f);
+    }
+    printf("9container: saved %s as localhost/9container-saved/%s — "
+           "reopen on a host pane with: 9container open %s\n", ctr, name, name);
+    return 0;
+}
+
+static int c9_saved(void) {
+    DIR *d = opendir(saved_dir());
+    if (!d) { puts("9container: no saved containers."); return 0; }
+    struct dirent *e;
+    char path[512], line[256];
+    int n = 0;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        snprintf(path, sizeof path, "%s/%s", saved_dir(), e->d_name);
+        FILE *f = fopen(path, "r");
+        char img[256] = "", work[256] = "";
+        if (f) {
+            while (fgets(line, sizeof line, f)) {
+                if (!strncmp(line, "image=", 6))   snprintf(img, sizeof img, "%s", line + 6);
+                if (!strncmp(line, "workdir=", 8)) snprintf(work, sizeof work, "%s", line + 8);
+            }
+            fclose(f);
+        }
+        img[strcspn(img, "\n")] = 0; work[strcspn(work, "\n")] = 0;
+        printf("%-20s %s%s%s\n", e->d_name, img,
+               *work ? "  workdir=" : "", work);
+        n++;
+    }
+    closedir(d);
+    if (!n) puts("9container: no saved containers.");
+    return 0;
+}
+
+static int c9_delete(const char *sock, const char *name) {
+    static char resp[65536];
+    char req[512];
+    snprintf(req, sizeof req,
+        "DELETE /v1.40/images/localhost%%2F9container-saved%%2F%s "
+        "HTTP/1.0\r\nHost: d\r\n\r\n", name);
+    if (unix_request(sock, req, resp, sizeof resp)) {
+        fputs("9container: cannot reach the host engine socket.\n", stderr);
+        return 1;
+    }
+    int st; char *body = http_body(resp, &st);
+    if (!body || st / 100 != 2) {
+        fprintf(stderr, "9container: delete failed (engine %d): %.160s\n", st, body ? body : "");
+        return 1;
+    }
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", saved_dir(), name);
+    unlink(path);
+    printf("9container: deleted localhost/9container-saved/%s\n", name);
+    return 0;
+}
+
+static int c9_dispatch(int argc, char **argv) {
+    const char *sub = argc ? argv[0] : "";
+    if (!strcmp(sub, "ls"))
+        return c9_list(engine_sock());
+    if (!strcmp(sub, "save")) {
+        if (argc != 2 || !valid_name(argv[1]))
+            { fputs("Usage: 9container save <name>   (saves THIS container)\n", stderr); return 2; }
+        return c9_save(engine_sock(), argv[1]);
+    }
+    if (!strcmp(sub, "saved"))
+        return c9_saved();
+    if (!strcmp(sub, "delete")) {
+        if (argc < 2 || !valid_name(argv[1]))
+            { fputs("Usage: 9container delete <name>\n", stderr); return 2; }
+        return c9_delete(engine_sock(), argv[1]);
+    }
+    if (!strcmp(sub, "images") || !*sub) {
+        puts("9container: the image menu lives on the host — run 9container in a host pane.");
+        return 0;
+    }
+    if (!strcmp(sub, "open") || !strcmp(sub, "pull") || !strcmp(sub, "install")) {
+        fprintf(stderr, "9container: %s needs a host pane — containers cannot nest.\n", sub);
+        return 1;
+    }
+    fprintf(stderr, "9container: containers cannot nest — open %s from a host pane.\n"
+                    "Inside: 9container ls | save <n> | saved | delete <n>\n",
+            sub);
+    return 1;
+}
+
 int main(int argc, char **argv) {
     const char *name = base(argv[0]);
     int argi = 1;
@@ -59,6 +285,8 @@ int main(int argc, char **argv) {
             return usage("9cmd", (const struct act[]){{"<name>",0},{0,0}});
         name = argv[argi++];
     }
+    if (!strcmp(name, "9container"))      /* engine ops via the host socket */
+        return c9_dispatch(argc - argi, argv + argi);
 
     const struct cmd *c = NULL;
     for (const struct cmd *p = commands; p->name; p++)

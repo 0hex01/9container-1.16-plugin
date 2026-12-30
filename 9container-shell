@@ -17,11 +17,29 @@ if [ -S "${TERMINAL9_PANE_SOCKET-}" ]; then
     if [ -f "$dir/9cmd" ]; then
         for name in 9private 9clear 9sandbox 9vm 9vm-gui 9vmopen 9vmdelete \
                     9vmpause 9pause vmpause 9vm-pause 9netns 9sandbox-net \
-                    9save 9open 9delete; do
+                    9save 9open 9delete 9container; do
             set -- "$@" -v "$dir/9cmd:/usr/local/bin/$name:ro"
         done
     fi
     [ -S /run/net ] && set -- "$@" -v /run/net:/run/net
+fi
+# Host engine socket — in-container `9container` commands (9cmd) speak the
+# docker-compat API on it. podman's user socket is socket-activated.
+esock=
+case $engine in
+    podman)
+        esock=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock
+        [ -S "$esock" ] || systemctl --user start podman.socket 2>/dev/null ;;
+    docker)
+        for esock in "${XDG_RUNTIME_DIR-}/docker.sock" /var/run/docker.sock; do
+            [ -S "$esock" ] && break; esock=
+        done ;;
+esac
+if [ -S "${esock-}" ]; then
+    set -- "$@" -v "$esock:/run/9c-engine.sock" -e "T9C_ENGINE_SOCK=/run/9c-engine.sock"
+    reg=${XDG_CONFIG_HOME:-$HOME/.config}/terminal9/9container-saved
+    mkdir -p "$reg" 2>/dev/null &&
+        set -- "$@" -v "$reg:/run/9c-saved" -e "T9C_SAVED_DIR=/run/9c-saved"
 fi
 if [ -n "${DISPLAY-}" ] && [ -d /tmp/.X11-unix ]; then
     set -- "$@" -v /tmp/.X11-unix:/tmp/.X11-unix -e "DISPLAY=$DISPLAY"
