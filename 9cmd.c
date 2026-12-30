@@ -7,6 +7,8 @@
  * argv[1] when invoked as `9cmd <name>` — mirrors pane-command. */
 #include <dirent.h>
 #include <errno.h>
+#include <poll.h>
+#include <termios.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -274,6 +276,181 @@ static int c9_delete(const char *sock, const char *name) {
     return 0;
 }
 
+/* ---- open: spawn a saved container on the host engine and attach ---- */
+
+/* append a JSON array element string (already-escaped content) */
+static size_t jstr(char *o, size_t cap, const char *v) {
+    size_t n = 0;
+    if (n + 1 < cap) o[n++] = '"';
+    for (const char *p = v; *p && n + 2 < cap; p++) {
+        if (*p == '"' || *p == '\\') { if (n + 2 < cap) { o[n++] = '\\'; o[n++] = *p; } }
+        else o[n++] = *p;
+    }
+    if (n + 1 < cap) o[n++] = '"';
+    o[n] = 0;
+    return n;
+}
+
+/* iterate "key":["e1","e2",...] — call cb(content) per element */
+static void jarr_each(char *body, const char *key,
+                      void (*cb)(const char *v, size_t len, void *ud), void *ud) {
+    char *p = strstr(body, key);
+    if (!p) return;
+    p = strchr(p + strlen(key), '[');
+    if (!p) return;
+    p++;
+    while (*p && *p != ']') {
+        if (*p == '"') {
+            const char *s = ++p;
+            while (*p && !(*p == '"' && p[-1] != '\\')) p++;
+            cb(s, p - s, ud);
+            if (*p) p++;
+        } else p++;
+    }
+}
+
+struct acc { char *o; size_t cap, n; };
+static void acc_env(const char *v, size_t len, void *ud) {
+    struct acc *a = ud;
+    char tmp[1024];
+    if (len >= sizeof tmp) len = sizeof tmp - 1;
+    memcpy(tmp, v, len); tmp[len] = 0;
+    if (!strncmp(tmp, "T9C_CONTAINER=", 14) || !strncmp(tmp, "T9C_WORKDIR=", 12)
+        || !strncmp(tmp, "T9C_SCRATCH=", 12)) return;
+    a->n += jstr(a->o + a->n, a->cap - a->n, tmp);
+    if (a->n + 1 < a->cap) a->o[a->n++] = ',';
+}
+
+static void acc_bind(const char *v, size_t len, void *ud) {
+    struct acc *a = ud;
+    char tmp[1024];
+    if (len >= sizeof tmp) len = sizeof tmp - 1;
+    memcpy(tmp, v, len); tmp[len] = 0;
+    if (strstr(tmp, ":/work")) return;   /* replaced from the registry entry */
+    a->n += jstr(a->o + a->n, a->cap - a->n, tmp);
+    if (a->n + 1 < a->cap) a->o[a->n++] = ',';
+}
+
+static int c9_open(const char *sock, const char *name) {
+    static char resp[1 << 20];
+    char req[1024], path[512], line[256], image[256] = "", work[512] = "";
+
+    /* registry entry -> image + original workdir */
+    snprintf(path, sizeof path, "%s/%s", saved_dir(), name);
+    FILE *f = fopen(path, "r");
+    if (!f) { fprintf(stderr, "9container: no saved container %s.\n", name); return 1; }
+    while (fgets(line, sizeof line, f)) {
+        if (!strncmp(line, "image=", 6))   snprintf(image, sizeof image, "%s", line + 6);
+        if (!strncmp(line, "workdir=", 8)) snprintf(work, sizeof work, "%s", line + 8);
+    }
+    fclose(f);
+    image[strcspn(image, "\n")] = 0; work[strcspn(work, "\n")] = 0;
+    if (!*image) { fputs("9container: saved entry has no image.\n", stderr); return 1; }
+
+    /* clone this container's env + binds */
+    const char *self = getenv("T9C_CONTAINER");
+    char envs[8192] = "", binds[8192] = "";
+    if (self && *self) {
+        snprintf(req, sizeof req,
+            "GET /v1.40/containers/%s/json HTTP/1.0\r\nHost: d\r\n\r\n", self);
+        if (!unix_request(sock, req, resp, sizeof resp)) {
+            int st; char *body = http_body(resp, &st);
+            if (body && st / 100 == 2) {
+                struct acc ae = { envs, sizeof envs, 0 };
+                struct acc ab = { binds, sizeof binds, 0 };
+                jarr_each(body, "\"Env\"", acc_env, &ae);
+                jarr_each(body, "\"Binds\"", acc_bind, &ab);
+                if (ae.n) envs[ae.n - 1] = 0;
+                if (ab.n) binds[ab.n - 1] = 0;
+            }
+        }
+    }
+    char newname[64];
+    snprintf(newname, sizeof newname, "t9c-%ld-%d", (long)getpid(), rand() % 30000 + 10000);
+
+    static char body[32768];
+    int bn = snprintf(body, sizeof body,
+        "{\"Image\":\"%s\",\"Tty\":true,\"OpenStdin\":true,"
+        "\"AttachStdin\":true,\"AttachStdout\":true,\"AttachStderr\":true,"
+        "\"Hostname\":\"t9-%s\",\"Env\":[\"T9C_CONTAINER=%s\",\"TERM=%s\"",
+        image, name, newname, getenv("TERM") ? getenv("TERM") : "xterm-256color");
+    if (*work) bn += snprintf(body + bn, sizeof body - bn, ",\"T9C_WORKDIR=%s\"", work);
+    if (*envs) bn += snprintf(body + bn, sizeof body - bn, ",%s", envs);
+    bn += snprintf(body + bn, sizeof body - bn, "],\"HostConfig\":{\"Binds\":[");
+    if (*work) bn += snprintf(body + bn, sizeof body - bn, "\"%s:/work\"", work);
+    if (*binds) bn += snprintf(body + bn, sizeof body - bn, "%s%s", *work ? "," : "", binds);
+    bn += snprintf(body + bn, sizeof body - bn, "]},\"Cmd\":[\"/bin/sh\"]}");
+
+    /* create */
+    snprintf(req, sizeof req,
+        "POST /v1.40/containers/create?name=%s HTTP/1.0\r\nHost: d\r\n"
+        "Content-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",
+        newname, bn, body);
+    if (unix_request(sock, req, resp, sizeof resp))
+        { fputs("9container: cannot reach the host engine socket.\n", stderr); return 1; }
+    { int st; char *b = http_body(resp, &st);
+      if (!b || st / 100 != 2) {
+          fprintf(stderr, "9container: create failed (engine %d): %.200s\n", st, b ? b : "");
+          return 1;
+      }
+      char id[128];
+      if (jval(b, "\"Id\":\"", id, sizeof id, NULL))
+          { fputs("9container: create returned no Id.\n", stderr); return 1; }
+      /* start */
+      snprintf(req, sizeof req,
+          "POST /v1.40/containers/%s/start HTTP/1.0\r\nHost: d\r\nContent-Length: 0\r\n\r\n",
+          id);
+      if (unix_request(sock, req, resp, sizeof resp)) { fputs("9container: socket lost.\n", stderr); return 1; }
+      b = http_body(resp, &st);
+      if (st / 100 != 2 && st != 304) {
+          fprintf(stderr, "9container: start failed (engine %d): %.200s\n", st, b ? b : "");
+          return 1;
+      }
+      printf("9container: opened %s as %s — exit to return.\n", name, newname);
+
+      /* attach: raw stream when Tty — forward stdin<->socket */
+      snprintf(req, sizeof req,
+          "POST /v1.40/containers/%s/attach?stream=1&stdin=1&stdout=1&stderr=1 "
+          "HTTP/1.0\r\nHost: d\r\nContent-Length: 0\r\n\r\n", id);
+      int s2 = socket(AF_UNIX, SOCK_STREAM, 0);
+      struct sockaddr_un a = {.sun_family = AF_UNIX};
+      snprintf(a.sun_path, sizeof a.sun_path, "%s", sock);
+      if (s2 < 0 || connect(s2, (void *)&a, sizeof a) < 0)
+          { fputs("9container: attach connect failed.\n", stderr); return 1; }
+      if (send(s2, req, strlen(req), 0) < 0) { close(s2); return 1; }
+      /* read headers */
+      char h[4096]; int hn = 0, hdone = 0;
+      while (!hdone && hn < (int)sizeof h - 1) {
+          ssize_t r = recv(s2, h + hn, 1, 0);
+          if (r <= 0) { close(s2); return 1; }
+          hn += r; h[hn] = 0;
+          if (strstr(h, "\r\n\r\n")) hdone = 1;
+      }
+      struct termios old, raw;
+      int istty = isatty(0) && !tcgetattr(0, &old);
+      if (istty) { raw = old; cfmakeraw(&raw); tcsetattr(0, TCSANOW, &raw); }
+      struct pollfd pf[2] = {{0, POLLIN, 0}, {s2, POLLIN, 0}};
+      char buf[8192];
+      for (;;) {
+          if (poll(pf, 2, -1) <= 0) break;
+          if (pf[1].revents & (POLLHUP | POLLERR | POLLIN)) {
+              ssize_t r = recv(s2, buf, sizeof buf, 0);
+              if (r <= 0) break;
+              ssize_t w = 0; while (w < r) { ssize_t x = write(1, buf + w, r - w); if (x <= 0) break; w += x; }
+          }
+          if (pf[0].revents & POLLIN) {
+              ssize_t r = read(0, buf, sizeof buf);
+              if (r <= 0) break;
+              ssize_t w = 0; while (w < r) { ssize_t x = send(s2, buf + w, r - w, 0); if (x <= 0) goto out; w += x; }
+          }
+      }
+out:
+      if (istty) tcsetattr(0, TCSANOW, &old);
+      close(s2);
+    }
+    return 0;
+}
+
 static int c9_dispatch(int argc, char **argv) {
     const char *sub = argc ? argv[0] : "";
     if (!strcmp(sub, "ls"))
@@ -311,9 +488,17 @@ static int c9_dispatch(int argc, char **argv) {
         return 0;
     }
     if (!strcmp(sub, "open")) {
-        c9_saved();           /* show what's openable, then refuse to nest */
-        fputs("9container: open needs a host pane — containers cannot nest.\n", stderr);
-        return 1;
+        char picked[256];
+        const char *name;
+        if (argc >= 2) {
+            if (!valid_name(argv[1]))
+                { fputs("Usage: 9container open <name>\n", stderr); return 2; }
+            name = argv[1];
+        } else if (c9_pick_saved(picked, sizeof picked, "Open")) {
+            fputs("9container: no saved containers.\n", stderr);
+            return 1;
+        } else name = picked;
+        return c9_open(engine_sock(), name);
     }
     if (!strcmp(sub, "pull") || !strcmp(sub, "install")) {
         fprintf(stderr, "9container: %s needs a host pane.\n", sub);
