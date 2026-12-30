@@ -81,10 +81,12 @@ _9container_run_args() {
         printf '9container: podman or docker is required — run 9container install.\n' >&2
         return 1
     }
+    local cname="t9c-$$-$RANDOM"
     _9container_run=("$engine" run -it --rm
-        --name "t9c-$$-$RANDOM"
+        --name "$cname"
         --hostname "t9-$name"
-        -e "TERM=${TERM:-xterm-256color}")
+        -e "TERM=${TERM:-xterm-256color}"
+        -e "T9C_CONTAINER=$cname")
     if [[ -S ${TERMINAL9_PANE_SOCKET-} ]]; then
         _9container_run+=(
             -v "$TERMINAL9_PANE_SOCKET:/run/terminal9/pane.sock"
@@ -128,6 +130,95 @@ _9container_menu() {
     for entry in "${_9container_images[@]}"; do
         printf '  %-13s %s\n' "${entry%%=*}" "${entry#*=}"
     done
+}
+
+_9container_saved_dir() {
+    printf '%s/9container-saved' "${XDG_CONFIG_HOME:-$HOME/.config}/terminal9"
+}
+
+_9container_save() {
+    local name=$1 want=${2-} engine ctr registry image workdir running=()
+    [[ $name =~ ^[A-Za-z0-9._-]+$ ]] || {
+        printf '9container: bad save name %q — letters, digits, . _ - only.\n' "$name" >&2
+        return 2; }
+    engine=$(_9container_engine) || {
+        printf '9container: podman or docker is required — run 9container install.\n' >&2
+        return 1; }
+    # Inside a 9container the run env names it; on a host pane auto-pick when
+    # exactly one is running, else list and ask.
+    ctr=${T9C_CONTAINER-}
+    if [[ -n $want ]]; then
+        # explicit container name/id beats the current-container guess
+        mapfile -t running < <("$engine" ps --filter name="$want" --format '{{.Names}}')
+        ((${#running[@]})) || { printf '9container: no running container %q.\n' "$want" >&2; return 1; }
+        ctr=${running[0]}
+    elif [[ -z $ctr ]]; then
+        mapfile -t running < <("$engine" ps --filter name=t9c- --format '{{.Names}}')
+        case ${#running[@]} in
+            0) printf '9container: nothing running to save.\n' >&2; return 1 ;;
+            1) ctr=${running[0]} ;;
+            *) printf '9container: %d running — specify which:\n' ${#running[@]} >&2
+               printf '  9container save %s <name>\n' "${running[@]}" >&2
+               return 2 ;;
+        esac
+    fi
+    image=localhost/9container-saved/$name
+    "$engine" commit --pause "$ctr" "$image" || return 1
+    registry=$(_9container_saved_dir)
+    mkdir -p -- "$registry" || return 1
+    workdir=$("$engine" inspect -f '{{range .Mounts}}{{if eq .Destination "/work"}}{{.Source}}{{end}}{{end}}' "$ctr" 2>/dev/null)
+    printf 'image=%s\nworkdir=%s\n' "$image" "$workdir" > "$registry/$name" || return 1
+    printf '9container: saved %s as %s — reopen with: 9container open %s\n' "$ctr" "$image" "$name"
+}
+
+_9container_open() {
+    local name=$1 registry entry image= workdir= k v rc
+    registry=$(_9container_saved_dir)
+    entry=$registry/$name
+    [[ -f $entry && ! -L $entry ]] || {
+        printf '9container: no saved container %q — see 9container saved.\n' "$name" >&2
+        return 1; }
+    while IFS== read -r k v; do
+        case $k in image) image=$v ;; workdir) workdir=$v ;; esac
+    done < "$entry"
+    [[ -n $image ]] || { printf '9container: corrupt save entry %s\n' "$entry" >&2; return 1; }
+    if [[ -n $workdir && ! -d $workdir ]]; then
+        printf '9container: saved workdir %s is gone — opening without it.\n' "$workdir" >&2
+        workdir=
+    fi
+    /usr/bin/sudo -p 'Terminal9: launch 9container (sudo password): ' -v || return 1
+    _9container_run_args "$image" "${workdir-}" 0 "$name" || return 1
+    printf 'Terminal9: reopening saved container %s — exit to return to a regular shell.\n' "$name"
+    trap '' INT
+    "${_9container_run[@]}"
+    rc=$?
+    trap - INT
+    return "$rc"
+}
+
+_9container_delete() {
+    local name=$1 registry entry engine image
+    registry=$(_9container_saved_dir)
+    entry=$registry/$name
+    [[ -f $entry && ! -L $entry ]] || {
+        printf '9container: no saved container %q.\n' "$name" >&2
+        return 1; }
+    engine=$(_9container_engine) || return 1
+    image=$(sed -n 's/^image=//p' "$entry")
+    [[ -n $image ]] && "$engine" rmi "$image" >/dev/null 2>&1
+    rm -f -- "$entry"
+    printf '9container: deleted save %s.\n' "$name"
+}
+
+_9container_saved_list() {
+    local registry=$(_9container_saved_dir) f n=0
+    [[ -d $registry ]] || { printf 'No saved containers.\n'; return 0; }
+    for f in "$registry"/*; do
+        [[ -f $f && ! -L $f ]] || continue
+        printf '  %-16s %s  workdir=%s\n' "${f##*/}"             "$(sed -n 's/^image=//p' "$f")" "$(sed -n 's/^workdir=//p' "$f")"
+        ((n++))
+    done
+    (( n )) || printf 'No saved containers.\n'
 }
 
 _9container_install_bundle() {
@@ -205,6 +296,11 @@ _9container_help_section() {
    9container pull           prefetch the menu's images — e.g. 9container pull
    9container install        install podman (asks for your sudo password)
    9container ls             list running 9container containers
+   9container save <n>       commit a running container to localhost/9container-saved/<n>
+                            (run inside it, or on a host pane when one is running)
+   9container open <n>       reopen a saved container — same /work mount if it exists
+   9container delete <n>     remove a saved container image + its registry entry
+   9container saved          list saved containers
    9containers               alias for the image menu
    Inside the container the usual 9* commands (9private, 9clear, 9save,
    9open, 9delete, 9netns, 9vm*, 9sandbox-net) still reach the host pane.
@@ -221,7 +317,7 @@ _9container_gate() {
 }
 
 9container() {
-    local private=0 window=0 scratch=0 image workdir arg scratch_dir= typed=
+    local private=0 window=0 scratch=0 image workdir arg scratch_dir= typed= extra=
     if (( $# == 0 )); then
         case " ${TERMINAL9_9HELP_SECTIONS[*]-} " in
             *" _9container_help_section "*) ;;
@@ -257,12 +353,17 @@ _9container_gate() {
             *)
                 if [[ -z ${image-} ]]; then image=$arg; typed=$arg
                 elif [[ -z ${workdir-} ]]; then workdir=$arg
+                elif [[ -z ${extra-} ]]; then extra=$arg
                 else printf '9container: too many arguments.\n' >&2; return 2; fi ;;
         esac
     done
 
     case ${image-} in
         images|'') _9container_menu; return 0 ;;
+        save)   _9container_save "${workdir-}" "${extra-}"; return ;;
+        open)   _9container_open "${workdir-}"; return ;;
+        delete) _9container_delete "${workdir-}"; return ;;
+        saved)  _9container_saved_list; return ;;
         pull)
             local engine entry rc=0
             engine=$(_9container_engine) || {
