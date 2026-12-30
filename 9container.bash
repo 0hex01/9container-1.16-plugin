@@ -158,8 +158,31 @@ _9container_saved_dir() {
     printf '%s/9container-saved' "${XDG_CONFIG_HOME:-$HOME/.config}/terminal9"
 }
 
+# Numbered pick over the saved registry; prints the chosen name on stdout.
+_9container_pick_saved() {  # $1=verb shown in the prompt
+    local registry=$(_9container_saved_dir) f pick n=1 names=()
+    [[ -d $registry ]] || return 1
+    for f in "$registry"/*; do
+        [[ -f $f ]] || continue
+        names+=("${f##*/}")
+    done
+    ((${#names[@]})) || return 1
+    printf 'Saved containers:\n' >&2
+    for f in "${names[@]}"; do
+        printf '  %2d) %s\n' "$n" "$f" >&2; ((n++))
+    done
+    read -r -p "$1 which [1-${#names[@]}]? " pick || return 1
+    [[ $pick =~ ^[0-9]+$ ]] && (( pick >= 1 && pick <= ${#names[@]} )) || return 1
+    printf '%s' "${names[pick-1]}"
+}
+
 _9container_save() {
-    local name=$1 want=${2-} engine ctr registry image workdir running=()
+    local name=${1-} want=${2-} engine ctr registry image workdir running=()
+    if [[ -z $name ]]; then
+        name=$(_9container_pick_saved "Save over") || {
+            printf '9container: nothing saved to overwrite — give a name: 9container save <name>\n' >&2
+            return 1; }
+    fi
     [[ $name =~ ^[A-Za-z0-9._-]+$ ]] || {
         printf '9container: bad save name %q — letters, digits, . _ - only.\n' "$name" >&2
         return 2; }
@@ -205,7 +228,12 @@ _9container_save() {
 }
 
 _9container_open() {
-    local name=$1 registry entry image= workdir= k v rc
+    local name=${1-} registry entry image= workdir= k v rc
+    if [[ -z $name ]]; then
+        name=$(_9container_pick_saved "Open") || {
+            printf '9container: no saved containers.\n' >&2
+            return 1; }
+    fi
     registry=$(_9container_saved_dir)
     entry=$registry/$name
     [[ -f $entry && ! -L $entry ]] || {
@@ -230,7 +258,12 @@ _9container_open() {
 }
 
 _9container_delete() {
-    local name=$1 registry entry engine image
+    local name=${1-} registry entry engine image
+    if [[ -z $name ]]; then
+        name=$(_9container_pick_saved "Delete") || {
+            printf '9container: no saved containers.\n' >&2
+            return 1; }
+    fi
     registry=$(_9container_saved_dir)
     entry=$registry/$name
     [[ -f $entry && ! -L $entry ]] || {
@@ -328,16 +361,19 @@ _9container_help_section() {
                             e.g. 9container --window debian
    9container pull           prefetch the menu's images — e.g. 9container pull
    9container install        install podman (asks for your sudo password)
-   9container save <n>       commit a running container to localhost/9container-saved/<n>
+   9container save [n]       commit a running container to localhost/9container-saved/<n>
                             (inside it; or on a host pane: 9container save <n> <pane>)
+                            no <n>: pick from saved names to overwrite
    9container ls             running containers listed by pane PID
-   9container open <n>       reopen a saved container — same /work mount if it exists
-   9container delete <n>     remove a saved container image + its registry entry
+   9container open [n]       reopen a saved container — same /work mount if it exists
+                            no <n>: pick from the saved list
+   9container delete [n]     remove a saved container image + its registry entry
+                            no <n>: pick from the saved list
    9container saved          list saved containers
    9containers               alias for the image menu
    Inside the container the usual 9* commands (9private, 9clear, 9save,
    9open, 9delete, 9netns, 9vm*, 9sandbox-net) still reach the host pane,
-   and 9container ls | save <n> | saved | delete <n> reach the
+   and 9container ls | save [n] | saved | delete [n] reach the
    host engine through the mounted API socket.
 HELP
 }
@@ -385,7 +421,7 @@ _9container_gate() {
             --scratch) scratch=1 ;;
             -*)  printf 'Usage: 9container [--private] [--window] [--scratch] <image> [dir]\n' \
                         '       9container pull | ls | images | install\n' \
-                        '       9container save <n> [container] | open <n> | delete <n> | saved\n' >&2; return 2 ;;
+                        '       9container save [n] [container] | open <n> | delete [n] | saved\n' >&2; return 2 ;;
             *)
                 if [[ -z ${image-} ]]; then image=$arg; typed=$arg
                 elif [[ -z ${workdir-} ]]; then workdir=$arg

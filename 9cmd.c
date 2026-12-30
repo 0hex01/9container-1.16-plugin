@@ -197,6 +197,28 @@ static int c9_save(const char *sock, const char *name) {
     return 0;
 }
 
+/* numbered pick over the saved registry; name written to out */
+static int c9_pick_saved(char *out, size_t cap, const char *verb) {
+    DIR *d = opendir(saved_dir());
+    if (!d) return -1;
+    static char names[64][256];
+    struct dirent *e;
+    int n = 0;
+    while ((e = readdir(d)) && n < 64)
+        if (e->d_name[0] != '.') { snprintf(names[n], 256, "%s", e->d_name); n++; }
+    closedir(d);
+    if (!n) return -1;
+    fprintf(stderr, "Saved containers:\n");
+    for (int i = 0; i < n; i++) fprintf(stderr, "  %2d) %s\n", i + 1, names[i]);
+    fprintf(stderr, "%s which [1-%d]? ", verb, n);
+    char buf[32];
+    if (!fgets(buf, sizeof buf, stdin)) return -1;
+    int pick = atoi(buf);
+    if (pick < 1 || pick > n) return -1;
+    snprintf(out, cap, "%s", names[pick - 1]);
+    return 0;
+}
+
 static int c9_saved(void) {
     DIR *d = opendir(saved_dir());
     if (!d) { puts("9container: no saved containers."); return 0; }
@@ -236,12 +258,17 @@ static int c9_delete(const char *sock, const char *name) {
         return 1;
     }
     int st; char *body = http_body(resp, &st);
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", saved_dir(), name);
     if (!body || st / 100 != 2) {
+        if (st == 404) {          /* image already gone — still drop the entry */
+            unlink(path);
+            printf("9container: deleted localhost/9container-saved/%s (image already removed)\n", name);
+            return 0;
+        }
         fprintf(stderr, "9container: delete failed (engine %d): %.160s\n", st, body ? body : "");
         return 1;
     }
-    char path[512];
-    snprintf(path, sizeof path, "%s/%s", saved_dir(), name);
     unlink(path);
     printf("9container: deleted localhost/9container-saved/%s\n", name);
     return 0;
@@ -252,23 +279,44 @@ static int c9_dispatch(int argc, char **argv) {
     if (!strcmp(sub, "ls"))
         return c9_list(engine_sock());
     if (!strcmp(sub, "save")) {
-        if (argc != 2 || !valid_name(argv[1]))
-            { fputs("Usage: 9container save <name>   (saves THIS container)\n", stderr); return 2; }
-        return c9_save(engine_sock(), argv[1]);
+        char picked[256];
+        const char *name;
+        if (argc >= 2) {
+            if (!valid_name(argv[1]))
+                { fputs("Usage: 9container save <name>   (saves THIS container)\n", stderr); return 2; }
+            name = argv[1];
+        } else if (c9_pick_saved(picked, sizeof picked, "Save over")) {
+            fputs("9container: nothing saved to overwrite — give a name: 9container save <name>\n", stderr);
+            return 1;
+        } else name = picked;
+        return c9_save(engine_sock(), name);
     }
     if (!strcmp(sub, "saved"))
         return c9_saved();
     if (!strcmp(sub, "delete")) {
-        if (argc < 2 || !valid_name(argv[1]))
-            { fputs("Usage: 9container delete <name>\n", stderr); return 2; }
-        return c9_delete(engine_sock(), argv[1]);
+        char picked[256];
+        const char *name;
+        if (argc >= 2) {
+            if (!valid_name(argv[1]))
+                { fputs("Usage: 9container delete <name>\n", stderr); return 2; }
+            name = argv[1];
+        } else if (c9_pick_saved(picked, sizeof picked, "Delete")) {
+            fputs("9container: no saved containers.\n", stderr);
+            return 1;
+        } else name = picked;
+        return c9_delete(engine_sock(), name);
     }
     if (!strcmp(sub, "images") || !*sub) {
         puts("9container: the image menu lives on the host — run 9container in a host pane.");
         return 0;
     }
-    if (!strcmp(sub, "open") || !strcmp(sub, "pull") || !strcmp(sub, "install")) {
-        fprintf(stderr, "9container: %s needs a host pane — containers cannot nest.\n", sub);
+    if (!strcmp(sub, "open")) {
+        c9_saved();           /* show what's openable, then refuse to nest */
+        fputs("9container: open needs a host pane — containers cannot nest.\n", stderr);
+        return 1;
+    }
+    if (!strcmp(sub, "pull") || !strcmp(sub, "install")) {
+        fprintf(stderr, "9container: %s needs a host pane.\n", sub);
         return 1;
     }
     fprintf(stderr, "9container: containers cannot nest — open %s from a host pane.\n"
