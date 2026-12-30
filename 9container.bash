@@ -163,7 +163,7 @@ _9container_pick_saved() {  # $1=verb shown in the prompt
     local registry=$(_9container_saved_dir) f pick n=1 names=()
     [[ -d $registry ]] || return 1
     for f in "$registry"/*; do
-        [[ -f $f ]] || continue
+        [[ -f $f && $f != *.work ]] || continue
         names+=("${f##*/}")
     done
     ((${#names[@]})) || return 1
@@ -311,7 +311,7 @@ _9container_saved_list() {
     local registry=$(_9container_saved_dir) f n=0
     [[ -d $registry ]] || { printf 'No saved containers.\n'; return 0; }
     for f in "$registry"/*; do
-        [[ -f $f && ! -L $f ]] || continue
+        [[ -f $f && ! -L $f && $f != *.work ]] || continue
         printf '  %-16s %s  workdir=%s\n' "${f##*/}"             "$(sed -n 's/^image=//p' "$f")" "$(sed -n 's/^workdir=//p' "$f")"
         ((n++))
     done

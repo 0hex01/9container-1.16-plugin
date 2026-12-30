@@ -246,9 +246,16 @@ static int c9_pick_saved(char *out, size_t cap, const char *verb) {
     if (!d) return -1;
     static char names[64][256];
     struct dirent *e;
+    char p[512];
+    struct stat st;
     int n = 0;
-    while ((e = readdir(d)) && n < 64)
-        if (e->d_name[0] != '.') { snprintf(names[n], 256, "%s", e->d_name); n++; }
+    while ((e = readdir(d)) && n < 64) {
+        if (e->d_name[0] == '.' || strstr(e->d_name, ".work")) continue;
+        snprintf(p, sizeof p, "%s/%s", saved_dir(), e->d_name);
+        if (!stat(p, &st) && S_ISREG(st.st_mode)) {
+            snprintf(names[n], 256, "%s", e->d_name); n++;
+        }
+    }
     closedir(d);
     if (!n) return -1;
     fprintf(stderr, "Saved containers:\n");
@@ -269,7 +276,7 @@ static int c9_saved(void) {
     char path[512], line[256];
     int n = 0;
     while ((e = readdir(d))) {
-        if (e->d_name[0] == '.') continue;
+        if (e->d_name[0] == '.' || strstr(e->d_name, ".work")) continue;
         snprintf(path, sizeof path, "%s/%s", saved_dir(), e->d_name);
         FILE *f = fopen(path, "r");
         char img[256] = "", work[256] = "";
