@@ -349,7 +349,8 @@ _9container_gate() {
             --window)  window=1 ;;
             --scratch) scratch=1 ;;
             -*)  printf 'Usage: 9container [--private] [--window] [--scratch] <image> [dir]\n' \
-                        '       9container pull | ls | images | install\n' >&2; return 2 ;;
+                        '       9container pull | ls | images | install\n' \
+                        '       9container save <n> [container] | open <n> | delete <n> | saved\n' >&2; return 2 ;;
             *)
                 if [[ -z ${image-} ]]; then image=$arg; typed=$arg
                 elif [[ -z ${workdir-} ]]; then workdir=$arg
