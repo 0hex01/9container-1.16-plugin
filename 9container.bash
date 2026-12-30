@@ -148,17 +148,28 @@ _9container_save() {
     # exactly one is running, else list and ask.
     ctr=${T9C_CONTAINER-}
     if [[ -n $want ]]; then
-        # explicit container name/id beats the current-container guess
+        # explicit container name/id — or a pane PID (t9c-<pane>-<rand>)
+        # — beats the current-container guess
+        [[ $want =~ ^[0-9]+$ ]] && want="t9c-$want-"
         mapfile -t running < <("$engine" ps --filter name="$want" --format '{{.Names}}')
         ((${#running[@]})) || { printf '9container: no running container %q.\n' "$want" >&2; return 1; }
         ctr=${running[0]}
     elif [[ -z $ctr ]]; then
-        mapfile -t running < <("$engine" ps --filter name=t9c- --format '{{.Names}}')
+        local line n img status ppid
+        mapfile -t running < <("$engine" ps --filter name=t9c- \
+            --format '{{.Names}}|{{.Image}}|{{.Status}}')
         case ${#running[@]} in
             0) printf '9container: nothing running to save.\n' >&2; return 1 ;;
-            1) ctr=${running[0]} ;;
-            *) printf '9container: %d running — specify which:\n' ${#running[@]} >&2
-               printf '  9container save %s <name>\n' "${running[@]}" >&2
+            1) ctr=${running[0]%%|*} ;;
+            *) printf '9container: %d running — pick one by pane:\n' ${#running[@]} >&2
+               for line in "${running[@]}"; do
+                   n=${line%%|*}; line=${line#*|}
+                   img=${line%%|*}; status=${line#*|}
+                   ppid=${n#t9c-}; ppid=${ppid%-*}
+                   printf '  pane %-8s %-34s %s\n' "$ppid" "$img" "$status" >&2
+               done
+               printf '  9container save %s <pane>   e.g. 9container save %s %s\n' \
+                   "$name" "$name" "${ppid}" >&2
                return 2 ;;
         esac
     fi
@@ -295,9 +306,9 @@ _9container_help_section() {
                             e.g. 9container --window debian
    9container pull           prefetch the menu's images — e.g. 9container pull
    9container install        install podman (asks for your sudo password)
-   9container ls             list running 9container containers
    9container save <n>       commit a running container to localhost/9container-saved/<n>
-                            (run inside it, or on a host pane when one is running)
+                            (inside it; or on a host pane: 9container save <n> <pane>)
+   9container ls             running containers listed by pane PID
    9container open <n>       reopen a saved container — same /work mount if it exists
    9container delete <n>     remove a saved container image + its registry entry
    9container saved          list saved containers
@@ -374,10 +385,16 @@ _9container_gate() {
             done
             return "$rc" ;;
         ls)
-            local engine
+            local engine line n img status ppid
             engine=$(_9container_engine) || return 1
-            "$engine" ps --filter name=t9c-
-            return $? ;;
+            while IFS= read -r line; do
+                n=${line%%|*}; line=${line#*|}
+                img=${line%%|*}; status=${line#*|}
+                ppid=${n#t9c-}; ppid=${ppid%-*}
+                printf 'pane %-8s %-38s %s\n' "$ppid" "$img" "$status"
+            done < <("$engine" ps --filter name=t9c- \
+                --format '{{.Names}}|{{.Image}}|{{.Status}}')
+            return 0 ;;
         install)
             local engine
             if engine=$(_9container_engine) && "$engine" info >/dev/null 2>&1; then
