@@ -118,8 +118,8 @@ _9container_run_args() {
             -e "T9C_ENGINE_SOCK=/run/9c-engine.sock")
         local registry=$(_9container_saved_dir)
         mkdir -p -- "$registry" &&
-            _9container_run+=(-v "$registry:/run/9c-saved"
-                -e "T9C_SAVED_DIR=/run/9c-saved")
+            _9container_run+=(-v "$registry:$registry"
+                -e "T9C_SAVED_DIR=$registry")
     fi
     # GUI forwarding — X11 socket + cookie, Wayland socket if present.
     # All best-effort: headless hosts simply get no display mounts.
@@ -246,6 +246,12 @@ _9container_save() {
     registry=$(_9container_saved_dir)
     mkdir -p -- "$registry" || return 1
     workdir=$("$engine" inspect -f '{{range .Mounts}}{{if eq .Destination "/work"}}{{.Source}}{{end}}{{end}}' "$ctr" 2>/dev/null)
+    # scratch dirs are reaped with the container — keep a copy under the
+    # save name, like 9save does for sandbox workspaces
+    if [[ $workdir == "$HOME"/scratch-* && -d $workdir ]]; then
+        rm -rf -- "$registry/$name.work"
+        cp -a "$workdir" "$registry/$name.work" && workdir=$registry/$name.work
+    fi
     printf 'image=%s\nworkdir=%s\n' "$image" "$workdir" > "$registry/$name" || return 1
     printf '9container: saved %s as %s — reopen with: 9container open %s\n' "$ctr" "$image" "$name"
 }
@@ -297,6 +303,7 @@ _9container_delete() {
     image=$(sed -n 's/^image=//p' "$entry")
     [[ -n $image ]] && "$engine" rmi "$image" >/dev/null 2>&1
     rm -f -- "$entry"
+    [[ -d $registry/$name.work ]] && rm -rf -- "$registry/$name.work"
     printf '9container: deleted save %s.\n' "$name"
 }
 
@@ -386,6 +393,7 @@ _9container_help_section() {
    9container pull           prefetch the menu's images — e.g. 9container pull
    9container install        install podman (asks for your sudo password)
    9container save [n]       commit a running container to localhost/9container-saved/<n>
+                            (a scratch /work is copied to <n>.work and kept)
                             (inside it; or on a host pane: 9container save <n> <pane>)
                             no <n>: pick from saved names to overwrite
    9container ls             running containers listed by pane PID

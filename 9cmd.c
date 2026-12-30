@@ -5,10 +5,14 @@
  * The plugin bind-mounts this single binary at each command path
  * (/usr/local/bin/9save, ...); dispatch is on argv[0]'s basename, or on
  * argv[1] when invoked as `9cmd <name>` — mirrors pane-command. */
+#define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <poll.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <termios.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -164,6 +168,34 @@ static const char *saved_dir(void) {
     return (p && *p) ? p : "/run/9c-saved";
 }
 
+static int rm_cb(const char *p, const struct stat *st, int t, struct FTW *f) {
+    (void)st; (void)f;
+    return t == FTW_DP || t == FTW_D ? rmdir(p) : unlink(p);
+}
+
+static void rm_tree(const char *p) {
+    struct stat st;
+    if (!lstat(p, &st))
+        nftw(p, rm_cb, 16, FTW_DEPTH | FTW_PHYS);
+}
+
+/* cp -a src/. dst/ via the image's own cp (busybox/coreutils both have it) */
+static int copy_tree(const char *src, const char *dst) {
+    if (mkdir(dst, 0755) && errno != EEXIST) return -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_RDWR);
+        if (devnull >= 0) { dup2(devnull, 1); dup2(devnull, 2); }
+        execlp("cp", "cp", "-a", "/work/.", dst, (char *)0);
+        _exit(127);
+    }
+    int st;
+    if (pid < 0 || waitpid(pid, &st, 0) < 0 || !WIFEXITED(st) || WEXITSTATUS(st))
+        { rmdir(dst); return -1; }
+    (void)src;
+    return 0;
+}
+
 static int c9_save(const char *sock, const char *name) {
     char ctr[128];
     const char *self = getenv("T9C_CONTAINER");
@@ -187,12 +219,20 @@ static int c9_save(const char *sock, const char *name) {
         fprintf(stderr, "9container: commit failed (engine %d): %.160s\n", st, body ? body : "");
         return 1;
     }
+    /* A scratch /work is reaped when the container exits — keep a copy
+     * under the save name (same model as 9save's workspace dirs). */
+    const char *wd = getenv("T9C_WORKDIR");
+    char wbuf[512];
+    if (wd && *wd && !strcmp(getenv("T9C_SCRATCH") ? getenv("T9C_SCRATCH") : "", "1")) {
+        snprintf(wbuf, sizeof wbuf, "%s/%s.work", saved_dir(), name);
+        if (!copy_tree("/work", wbuf)) wd = wbuf;
+    }
     char path[512];
     snprintf(path, sizeof path, "%s/%s", saved_dir(), name);
     FILE *f = fopen(path, "w");
     if (f) {
         fprintf(f, "image=localhost/9container-saved/%s\nworkdir=%s\n",
-                name, getenv("T9C_WORKDIR") ? getenv("T9C_WORKDIR") : "");
+                name, wd ? wd : "");
         fclose(f);
     }
     printf("9container: saved %s as localhost/9container-saved/%s — "
@@ -266,6 +306,7 @@ static int c9_delete(const char *sock, const char *name) {
     if (!body || st / 100 != 2) {
         if (st == 404) {          /* image already gone — still drop the entry */
             unlink(path);
+            { char wp[560]; snprintf(wp, sizeof wp, "%s/%s.work", saved_dir(), name); rm_tree(wp); }
             printf("9container: deleted localhost/9container-saved/%s (image already removed)\n", name);
             return 0;
         }
@@ -273,6 +314,9 @@ static int c9_delete(const char *sock, const char *name) {
         return 1;
     }
     unlink(path);
+    char wpath[560];
+    snprintf(wpath, sizeof wpath, "%s/%s.work", saved_dir(), name);
+    rm_tree(wpath);
     printf("9container: deleted localhost/9container-saved/%s\n", name);
     return 0;
 }

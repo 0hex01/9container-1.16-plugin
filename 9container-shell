@@ -39,7 +39,7 @@ if [ -S "${esock-}" ]; then
     set -- "$@" -v "$esock:/run/9c-engine.sock" -e "T9C_ENGINE_SOCK=/run/9c-engine.sock"
     reg=${XDG_CONFIG_HOME:-$HOME/.config}/terminal9/9container-saved
     mkdir -p "$reg" 2>/dev/null &&
-        set -- "$@" -v "$reg:/run/9c-saved" -e "T9C_SAVED_DIR=/run/9c-saved"
+        set -- "$@" -v "$reg:$reg" -e "T9C_SAVED_DIR=$reg"
 fi
 if [ -n "${DISPLAY-}" ] && [ -d /tmp/.X11-unix ]; then
     set -- "$@" -v /tmp/.X11-unix:/tmp/.X11-unix -e "DISPLAY=$DISPLAY"
