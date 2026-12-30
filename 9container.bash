@@ -190,6 +190,7 @@ _9container_open_watcher() {
             rimage=$(sed -n 's/^image=//p' "$registry/$rn" 2>/dev/null)
             rwd=$(sed -n 's/^workdir=//p' "$registry/$rn" 2>/dev/null)
             [[ -n $rimage ]] || continue
+            [[ -z $rwd || -d $rwd ]] || rwd=    # stale scratch dirs are gone
             ( env "T9C_IMAGE=$rimage" "T9C_WORKDIR=$rwd" \
                   T9C_ENGINE=$(_9container_engine) T9C_SCRATCH=0 "T9C_NAME=$rn" \
                   SHELL="$dir/9container-shell" terminal9 >/dev/null 2>&1 & )

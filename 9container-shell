@@ -52,7 +52,11 @@ if [ -n "${WAYLAND_DISPLAY-}" ] && [ -S "${XDG_RUNTIME_DIR-}/$WAYLAND_DISPLAY" ]
         -e "WAYLAND_DISPLAY=$WAYLAND_DISPLAY" -e "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
 fi
 if [ -n "$workdir" ]; then
-    workdir=$(cd -- "$workdir" && pwd -P) || exit 1
+    # A missing dir (e.g. a saved entry's reaped scratch mount) drops the
+    # /work bind rather than killing the pane — exit closes the window.
+    workdir=$(cd -- "$workdir" 2>/dev/null && pwd -P) || workdir=
+fi
+if [ -n "$workdir" ]; then
     set -- "$@" -v "$workdir:/work" -w /work -e "T9C_WORKDIR=$workdir" -e "T9C_SCRATCH=$scratch"
 fi
 set -- "$@" "$image" /bin/sh -c "if [ \"\$T9C_SCRATCH\" = 1 ]; then printf 'host system: %s\ncontainer:   /work — deleted when this container exits.\\nCopy anything you want to keep elsewhere first.\\n\\n' \"\$T9C_WORKDIR\"; elif [ -n \"\$T9C_WORKDIR\" ]; then printf 'host system: %s\ncontainer:   /work — writes here persist on the host.\\nAnything outside /work is discarded when the container exits.\\n\\n' \"\$T9C_WORKDIR\"; else printf 'Disposable container — anything you create here is discarded on exit.\\nTo share files with the host: 9container <image> <dir> mounts <dir> at /work.\\n\\n'; fi; export PATH="/work:$PATH"; if command -v bash >/dev/null 2>&1; then printf 'export PATH=/work:\$PATH\nPS1=\042[\\\\u@\\\\h \\\\w]\\\\$ \042\n' > /tmp/.9c-rc; exec bash --rcfile /tmp/.9c-rc -i; fi; printf 'export PATH=/work:\$PATH\n' > /tmp/.9c-env; ENV=/tmp/.9c-env exec sh"
@@ -67,6 +71,7 @@ set -- "$@" "$image" /bin/sh -c "if [ \"\$T9C_SCRATCH\" = 1 ]; then printf 'host
         img=$(sed -n 's/^image=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/terminal9/9container-saved/$n" 2>/dev/null)
         wd=$(sed -n 's/^workdir=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/terminal9/9container-saved/$n" 2>/dev/null)
         [ -n "$img" ] || continue
+        { [ -z "$wd" ] || [ -d "$wd" ]; } || wd=   # stale scratch dirs are gone
         ( env "T9C_IMAGE=$img" "T9C_WORKDIR=$wd" T9C_ENGINE=$engine \
               T9C_SCRATCH=0 "T9C_NAME=$n" SHELL="$dir/9container-shell" \
               terminal9 >/dev/null 2>&1 & )
