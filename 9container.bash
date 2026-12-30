@@ -104,7 +104,7 @@ _9container_run_args() {
     # /usr/local/bin/9container) talk the docker-compat API on it. podman's
     # user socket is socket-activated; start the unit if it's absent.
     local esock=
-    case $engine in
+    case ${engine##*/} in
         podman)
             esock=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock
             [[ -S $esock ]] || systemctl --user start podman.socket 2>/dev/null ;;
