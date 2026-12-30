@@ -57,6 +57,23 @@ if [ -n "$workdir" ]; then
 fi
 set -- "$@" "$image" /bin/sh -c "if [ \"\$T9C_SCRATCH\" = 1 ]; then printf 'host system: %s\ncontainer:   /work — deleted when this container exits.\\nCopy anything you want to keep elsewhere first.\\n\\n' \"\$T9C_WORKDIR\"; elif [ -n \"\$T9C_WORKDIR\" ]; then printf 'host system: %s\ncontainer:   /work — writes here persist on the host.\\nAnything outside /work is discarded when the container exits.\\n\\n' \"\$T9C_WORKDIR\"; else printf 'Disposable container — anything you create here is discarded on exit.\\nTo share files with the host: 9container <image> <dir> mounts <dir> at /work.\\n\\n'; fi; export PATH="/work:$PATH"; if command -v bash >/dev/null 2>&1; then printf 'export PATH=/work:\$PATH\nPS1=\042[\\\\u@\\\\h \\\\w]\\\\$ \042\n' > /tmp/.9c-rc; exec bash --rcfile /tmp/.9c-rc -i; fi; printf 'export PATH=/work:\$PATH\n' > /tmp/.9c-env; ENV=/tmp/.9c-env exec sh"
 
+# Claim in-container `9container open` requests dropped in the registry dir —
+# each spawns a new terminal9 window running the saved container.
+( while kill -0 $$ 2>/dev/null; do
+    for f in "${XDG_CONFIG_HOME:-$HOME/.config}/terminal9/9container-saved"/.open-req-*; do
+        [ -f "$f" ] || continue
+        n=${f##*/.open-req-}
+        rm -f -- "$f" 2>/dev/null || continue
+        img=$(sed -n 's/^image=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/terminal9/9container-saved/$n" 2>/dev/null)
+        wd=$(sed -n 's/^workdir=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/terminal9/9container-saved/$n" 2>/dev/null)
+        [ -n "$img" ] || continue
+        ( env "T9C_IMAGE=$img" "T9C_WORKDIR=$wd" T9C_ENGINE=$engine \
+              T9C_SCRATCH=0 "T9C_NAME=$n" SHELL="$dir/9container-shell" \
+              terminal9 >/dev/null 2>&1 & )
+    done
+    sleep 1
+done ) &
+
 # A stray SIGINT (Ctrl+C while the engine owns the tty) must not kill this
 # script — it is the pane's process, and its death closes the whole window.
 trap '' INT

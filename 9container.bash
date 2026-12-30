@@ -176,6 +176,28 @@ _9container_pick_saved() {  # $1=verb shown in the prompt
     printf '%s' "${names[pick-1]}"
 }
 
+# An in-container `9container open <n>` drops .open-req-<n> into the shared
+# saved-registry dir; this pane-side loop claims it and spawns a window
+# whose panes run the saved container (same trick as --window).
+_9container_open_watcher() {
+    local registry=$(_9container_saved_dir) dir=$_9container_dir
+    mkdir -p -- "$registry" 2>/dev/null
+    ( while kill -0 $$ 2>/dev/null; do
+        for f in "$registry"/.open-req-*; do
+            [[ -f $f ]] || continue
+            rn=${f##*/.open-req-}
+            rm -f -- "$f" 2>/dev/null || continue
+            rimage=$(sed -n 's/^image=//p' "$registry/$rn" 2>/dev/null)
+            rwd=$(sed -n 's/^workdir=//p' "$registry/$rn" 2>/dev/null)
+            [[ -n $rimage ]] || continue
+            ( env "T9C_IMAGE=$rimage" "T9C_WORKDIR=$rwd" \
+                  T9C_ENGINE=$(_9container_engine) T9C_SCRATCH=0 "T9C_NAME=$rn" \
+                  SHELL="$dir/9container-shell" terminal9 >/dev/null 2>&1 & )
+        done
+        sleep 1
+      done ) & disown
+}
+
 _9container_save() {
     local name=${1-} want=${2-} engine ctr registry image workdir running=()
     if [[ -z $name ]]; then
@@ -250,6 +272,7 @@ _9container_open() {
     /usr/bin/sudo -p 'Terminal9: launch 9container (sudo password): ' -v || return 1
     _9container_run_args "$image" "${workdir-}" 0 "$name" || return 1
     printf 'Terminal9: reopening saved container %s — exit to return to a regular shell.\n' "$name"
+    _9container_open_watcher
     trap '' INT
     "${_9container_run[@]}"
     rc=$?
@@ -518,6 +541,7 @@ _9container_gate() {
     # A stray SIGINT must not kill the pane's leader shell — terminal9 turns a
     # dead pane child into a closed window. Shield the shell while the engine
     # owns the tty, then simply return to the existing prompt.
+    _9container_open_watcher
     trap '' INT
     "${_9container_run[@]}"
     local rc=$?
