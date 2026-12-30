@@ -373,8 +373,8 @@ _9container_help_section() {
    9containers               alias for the image menu
    Inside the container the usual 9* commands (9private, 9clear, 9save,
    9open, 9delete, 9netns, 9vm*, 9sandbox-net) still reach the host pane,
-   and 9container ls | save [n] | saved | delete [n] reach the
-   host engine through the mounted API socket.
+   and 9container ls | save [n] | saved | delete [n] | open [n]
+   reach the host engine through the mounted API socket.
 HELP
 }
 

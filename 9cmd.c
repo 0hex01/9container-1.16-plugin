@@ -376,7 +376,7 @@ static int c9_open(const char *sock, const char *name) {
         image, name, newname, getenv("TERM") ? getenv("TERM") : "xterm-256color");
     if (*work) bn += snprintf(body + bn, sizeof body - bn, ",\"T9C_WORKDIR=%s\"", work);
     if (*envs) bn += snprintf(body + bn, sizeof body - bn, ",%s", envs);
-    bn += snprintf(body + bn, sizeof body - bn, "],\"HostConfig\":{\"Binds\":[");
+    bn += snprintf(body + bn, sizeof body - bn, "],\"HostConfig\":{\"AutoRemove\":true,\"Binds\":[");
     if (*work) bn += snprintf(body + bn, sizeof body - bn, "\"%s:/work\"", work);
     if (*binds) bn += snprintf(body + bn, sizeof body - bn, "%s%s", *work ? "," : "", binds);
     bn += snprintf(body + bn, sizeof body - bn, "]},\"Cmd\":[\"/bin/sh\"]}");
