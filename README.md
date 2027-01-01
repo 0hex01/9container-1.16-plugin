@@ -79,7 +79,7 @@ as-is, so `9container docker.io/library/postgres:16` or
   are VM-shaped distros (`9vm`).
 
 ```text
-+-+-+-+-+-+-+-+-+ +-+-+-+-+-+© 
-|M|I|C|H|A|E|L| |M|c|C|L|U|R|E|
+  +-+-+-+-+-+-+-+-+ +-+-+-+-+-+
+© |M|I|C|H|A|E|L| |M|c|C|L|U|R|E|
  +-+-+-+-+-+-+-+-+ +-+-+-+-+-+
 ```
