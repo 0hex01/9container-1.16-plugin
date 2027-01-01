@@ -1,4 +1,4 @@
-![banner](https://raw.githubusercontent.com/0hex01/terminal9/main/.github/banner2.svg)
+![banner](.github/banner.svg)
 
 # 9container — distro container panes for Terminal9
 
@@ -88,4 +88,4 @@ as-is, so `9container docker.io/library/postgres:16` or
 </pre>
 </div>
 
-![banner](https://raw.githubusercontent.com/0hex01/terminal9/main/.github/banner2.svg)
+![banner](.github/banner.svg)
