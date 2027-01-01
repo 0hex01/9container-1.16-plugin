@@ -77,3 +77,11 @@ as-is, so `9container docker.io/library/postgres:16` or
 - No kernel isolation — for that use `9vm` / `9vm-kodachi`.
 - There is no official Kodachi, MX Linux, or Qubes container image; those
   are VM-shaped distros (`9vm`).
+
+```text
+© Michael McClure
+
++-+-+-+-+-+-+-+-+ +-+-+-+-+-+
+|M|I|C|H|A|E|L| |M|c|C|L|U|R|E|
++-+-+-+-+-+-+-+-+ +-+-+-+-+-+
+```
