@@ -428,7 +428,7 @@ _9container_gate() {
         esac
         if ! declare -F 9help >/dev/null; then
             9help() {
-                command 9help "$@" || return $?
+                command terminal9 9help "$@" || return $?
                 local fn
                 for fn in "${TERMINAL9_9HELP_SECTIONS[@]}"; do
                     declare -F "$fn" >/dev/null && "$fn"
