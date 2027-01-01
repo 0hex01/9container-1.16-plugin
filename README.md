@@ -82,7 +82,7 @@ as-is, so `9container docker.io/library/postgres:16` or
 <pre>
 +-+-+-+-+-+-+-+-+ +-+-+-+-+-+-+
 © |M|I|C|H|A|E|L| |M|c|C|L|U|R|E|
-+-+-+-+-+-+-+-+-+ +-+-+-+-+-+-+
+  +-+-+-+-+-+-+-+-+ +-+-+-+-+-+-+
 </pre>
 </div>
 
